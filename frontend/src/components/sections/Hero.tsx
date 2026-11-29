@@ -229,11 +229,10 @@ export default function Hero({ onAnalyze }: { onAnalyze?: (url?: string) => void
                 {[
                   { label: "AST Parsing",      color: "#818cf8" },
                   { label: "Knowledge Graph",   color: "#06b6d4" },
-                  { label: "Multi-Agent AI",    color: "#a78bfa" },
-                  { label: "RAG",               color: "#34d399" },
                   { label: "Architecture",      color: "#5b50f0" },
-                ].map(t => (
-                  <span key={t.label} className="font-mono text-xs px-2.5 py-1 rounded-md flex items-center gap-1.5"
+                  { label: "Architecture",      color: "#5b50f0" },
+                ].map((t, index) => (
+                  <span key={`${t.label}-${index}`} className="font-mono text-xs px-2.5 py-1 rounded-md flex items-center gap-1.5"
                     style={{ background: "rgba(255,255,255,0.025)", border: "1px solid rgba(255,255,255,0.06)", color: "#64748b" }}>
                     <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: t.color, opacity: 0.7 }} />
                     {t.label}
@@ -262,23 +261,6 @@ export default function Hero({ onAnalyze }: { onAnalyze?: (url?: string) => void
 
         </div>
 
-        {/* ─── Bottom stat strip ────────────────────────────────────────────── */}
-        <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.7, duration: 0.5 }}
-          className="mt-16 pt-8 grid grid-cols-2 sm:grid-cols-4 gap-px overflow-hidden rounded-xl"
-          style={{ border: "1px solid #1e1e35", background: "#1e1e35" }}>
-          {[
-            { n: "9",    label: "AI Agents",           sub: "Specialized" },
-            { n: "15",   label: "Intelligence Modules", sub: "Integrated"  },
-            { n: "2.4k", label: "Files Analyzed",       sub: "Per session"  },
-            { n: "~10s", label: "Analysis Time",        sub: "Demo mode"   },
-          ].map(s => (
-            <div key={s.label} className="px-6 py-5" style={{ background: "#0d0d18" }}>
-              <div className="font-black font-mono text-xl" style={{ color: "#818cf8" }}>{s.n}</div>
-              <div className="text-sm font-medium text-white mt-0.5">{s.label}</div>
-              <div className="text-xs mt-0.5" style={{ color: "#475569" }}>{s.sub}</div>
-            </div>
-          ))}
-        </motion.div>
       </div>
     </section>
   )

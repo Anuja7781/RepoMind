@@ -5,13 +5,12 @@ import { BookOpen, ChevronRight } from "lucide-react"
 const techs = [
   { label: "Agentic AI",           color: "#8b5cf6" },
   { label: "LLMs",                 color: "#a78bfa" },
-  { label: "RAG",                  color: "#06b6d4" },
+  { label: "Architecture",          color: "#5b50f0" },
   { label: "AST Parsing",          color: "#0ea5e9" },
-  { label: "Static Analysis",      color: "#34d399" },
   { label: "Knowledge Graphs",     color: "#fbbf24" },
   { label: "Vector Search",        color: "#fb923c" },
   { label: "GitHub API",           color: "#f472b6" },
-  { label: "Multi-Agent Systems",  color: "#c4b5fd" },
+  { label: "Static Analysis",       color: "#34d399" },
   { label: "Code Embeddings",      color: "#67e8f9" },
 ]
 

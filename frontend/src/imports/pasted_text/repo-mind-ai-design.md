@@ -665,7 +665,6 @@ Avoid huge oversized numbers.
 20. AGENT SYSTEM
 ==================================================
 
-KEEP the "9 Agents" concept.
 
 Present it as RepoMind's specialized intelligence layer.
 

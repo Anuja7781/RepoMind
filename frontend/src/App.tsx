@@ -79,9 +79,9 @@ function ArchSection() {
     { title: "User Layer",         items: ["GitHub","Chrome Extension"],                                                                                color: "#818cf8", icon: "⬡" },
     { title: "Backend Layer",      items: ["FastAPI Backend","REST API"],                                                                               color: "#7c3aed", icon: "◈" },
     { title: "Intelligence Layer", items: ["AST Parser","Dependency Analyzer","Metrics Extractor","Security Analyzer","Bug Prediction","Doc Generator"], color: "#06b6d4", icon: "⬟" },
-    { title: "Agent Layer",        items: ["AI Orchestrator","9 Specialized Agents"],                                                                   color: "#0ea5e9", icon: "◻" },
+    { title: "Agent Layer",        items: ["AI Orchestrator"],                                                                                             color: "#0ea5e9", icon: "◻" },
     { title: "Knowledge Layer",    items: ["Knowledge Graph","Vector Database","Repository Embeddings"],                                                color: "#34d399", icon: "⬡" },
-    { title: "AI Layer",           items: ["RAG Engine","LLM Inference"],                                                                               color: "#a78bfa", icon: "◈" },
+    { title: "AI Layer",           items: ["LLM Inference"],                                                                                              color: "#a78bfa", icon: "◈" },
     { title: "Insight Layer",      items: ["Dashboard","Reports","Graphs","AI Chat"],                                                                   color: "#f472b6", icon: "⬟" },
   ]
   return (

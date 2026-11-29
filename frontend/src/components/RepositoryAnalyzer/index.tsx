@@ -274,6 +274,7 @@ function ResultsView({ result, onReset }: {
   const { repository } = result
   const primaryLanguage = Object.entries(repository.languages).sort(([, a], [, b]) => b - a)[0]?.[0] ?? "Unknown"
   const fullName = `${repository.owner}/${repository.name}`
+  const topRisk = repository.bug_risk_analysis?.findings?.reduce((highest, finding) => finding.score > highest.score ? finding : highest, repository.bug_risk_analysis.findings[0])
 
   return (
     <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
@@ -381,8 +382,11 @@ function ResultsView({ result, onReset }: {
                     <AlertTriangle size={14} className="text-yellow-400" />
                     <span className="text-xs font-semibold text-yellow-400">Top Risk</span>
                   </div>
-                  <div className="text-sm text-white font-medium">{repository.description ?? fullName}</div>
-                  <div className="text-xs text-gray-500 mt-0.5">Default branch: {repository.default_branch} · Primary language: {primaryLanguage}</div>
+                  {topRisk ? <>
+                    <div className="text-sm text-white font-medium">{topRisk.path.split("/").pop()}</div>
+                    <div className="text-xs text-gray-300 mt-0.5">{topRisk.level.charAt(0).toUpperCase() + topRisk.level.slice(1)} Risk · Score {topRisk.score}</div>
+                    <div className="mt-2 space-y-1 text-xs text-gray-500">{topRisk.factors.map(factor => <div key={factor}>{factor}</div>)}</div>
+                  </> : <div className="text-sm text-gray-500">No risk data available</div>}
                 </div>
               </div>
             </div>
@@ -431,7 +435,7 @@ export default function RepositoryAnalyzer({ initialUrl }: { initialUrl?: string
               Analyze Any Repository.
             </h2>
             <p className="mt-3 text-gray-500 text-sm max-w-lg mx-auto">
-              Enter a public GitHub repository URL. RepoMind's 9 AI agents will recover architecture, map dependencies, and build a complete intelligence model.
+              Enter a public GitHub repository URL. RepoMind will recover architecture, map dependencies, and build a complete intelligence model.
             </p>
           </div>
         )}

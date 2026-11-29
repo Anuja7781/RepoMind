@@ -81,7 +81,7 @@ export const DISCOVERED_REPOS: DiscoveredRepo[] = [
     overallScore: 87,
     breakdown: { topicRelevance: 91, architecture: 85, codeQuality: 89, documentation: 79, security: 90, maintainability: 86, activity: 88 },
     whyRecommended: ["Strong RL-based approach to signal control","High security score","Good code quality metrics"],
-    topicMatches: ["Reinforcement learning for traffic","Multi-agent intersection control","SUMO traffic simulator integration","Python + PyTorch"],
+    topicMatches: ["Reinforcement learning for traffic","Intersection control","SUMO traffic simulator integration","Python + PyTorch"],
     architecture: ["React Dashboard","Flask API","RL Training Engine","SUMO Simulator","SQLite"],
     strengths: ["Innovative RL approach","High security score","Clean codebase"],
     weaknesses: ["Limited documentation","Monolithic Flask backend","Outdated dependencies"],

@@ -160,7 +160,7 @@ export const INITIAL_AGENTS: AgentStatus[] = [
   { id: "security",        name: "Security Analysis",        description: "Scanning for vulnerabilities", status: "queued", progress: 0, findings: 0, icon: "◈", color: "#f472b6" },
   { id: "bug-risk",        name: "Bug Risk Prediction",      description: "Predicting defect-prone modules", status: "queued", progress: 0, findings: 0, icon: "⬟", color: "#fbbf24" },
   { id: "docs",            name: "Documentation Agent",      description: "Extracting documentation signals", status: "queued", progress: 0, findings: 0, icon: "◻", color: "#fb923c" },
-  { id: "chat",            name: "Repository Chat Agent",    description: "Indexing for conversational RAG", status: "queued", progress: 0, findings: 0, icon: "⬡", color: "#c4b5fd" },
+  { id: "chat",            name: "Repository Chat Agent",    description: "Indexing for conversational repository analysis", status: "queued", progress: 0, findings: 0, icon: "⬡", color: "#c4b5fd" },
 ]
 
 export const MOCK_FILE_TREE: FileNode = {

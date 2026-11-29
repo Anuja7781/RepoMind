@@ -97,7 +97,7 @@ const cards = [
   },
   {
     id: "chat", title: "Ask Your Repository Anything.", icon: "ai", color: "#8b5cf6", size: "wide",
-    desc: "Chat with your codebase using RAG-powered, repository-aware AI that understands your entire project.",
+    desc: "Chat with your codebase using repository-aware AI that understands your entire project.",
     visual: (
       <div className="mt-3 bg-[#080810] rounded-xl p-3 border border-white/[0.06] space-y-2">
         <div className="flex justify-end">

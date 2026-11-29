@@ -8,6 +8,54 @@ from app.services.ai.schemas import AIAnalysisOutput, ProviderMetadata
 NOT_AVAILABLE = "Not available from current repository analysis."
 
 
+def _humanize_summary(value: object, kind: str) -> object:
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped or stripped[0] not in "[{":
+            return value
+        try:
+            value = json.loads(stripped)
+        except json.JSONDecodeError:
+            return value
+    if not isinstance(value, (list, dict)):
+        return value
+    items = value if isinstance(value, list) else [value]
+    if kind == "bug_risk" and isinstance(value, dict) and "high_risk_files" in value:
+        items = [{"file": path, "level": "high"} for path in value["high_risk_files"]]
+    if not items:
+        return "No security findings were detected by the current static analysis." if kind == "security" else "No elevated bug-risk areas were identified by the current risk analysis."
+    if kind == "security":
+        sentences = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            severity = str(item.get("severity", "")).lower()
+            title = item.get("title") or item.get("rule") or "security pattern"
+            location = str(item.get("file") or "the affected file")
+            if item.get("line") is not None:
+                location += f" at line {item['line']}"
+            evidence = item.get("evidence") or item.get("description")
+            recommendation = item.get("recommendation")
+            sentence = f"{severity + ' ' if severity else ''}security finding: {title} was detected in {location}."
+            if evidence:
+                sentence += f" Evidence: {evidence}."
+            if recommendation:
+                sentence += f" Review or fix: {recommendation}."
+            sentences.append(sentence)
+        return " ".join(sentences) or NOT_AVAILABLE
+    sentences = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        path = item.get("file") or item.get("path") or "the affected file"
+        level = str(item.get("level", "elevated")).capitalize()
+        score = f" with a risk score of {item['score']}" if item.get("score") is not None else ""
+        factors = item.get("factors") or []
+        factor_text = f" Main contributing factors: {', '.join(str(factor) for factor in factors)}." if factors else ""
+        sentences.append(f"{level} bug-risk area: {path}{score}.{factor_text} This deterministic heuristic identifies an area for review and does not confirm that a defect exists.")
+    return " ".join(sentences) or NOT_AVAILABLE
+
+
 def _normalize_ai_result(value: dict) -> dict:
     normalized = dict(value)
     list_fields = (
@@ -30,7 +78,13 @@ def _normalize_ai_result(value: dict) -> dict:
     )
     for field in string_fields:
         field_value = normalized.get(field)
-        if isinstance(field_value, (dict, list)):
+        if field == "security_summary":
+            field_value = _humanize_summary(field_value, "security")
+        elif field == "bug_risk_summary":
+            field_value = _humanize_summary(field_value, "bug_risk")
+        if field in ("security_summary", "bug_risk_summary"):
+            normalized[field] = field_value
+        elif isinstance(field_value, (dict, list)):
             normalized[field] = json.dumps(field_value, separators=(",", ":"))
         elif field_value is not None and not isinstance(field_value, str):
             normalized[field] = str(field_value)

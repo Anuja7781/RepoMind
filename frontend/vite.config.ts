@@ -5,7 +5,7 @@ import path from 'node:path'
 
 import siteConfiguration from './.figma/make/site.json'
 
-const BACKEND_TARGET = 'http://127.0.0.1:8002'
+const BACKEND_TARGET = 'http://127.0.0.1:8000'
 
 // Vite config — https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
@@ -33,7 +33,7 @@ export default defineConfig(({ mode }) => {
     },
     server: {
       host: '0.0.0.0',
-      port: parseInt(process.env.PORT || '8443'),
+      port: parseInt(process.env.PORT || '5173'),
       strictPort: true,
       proxy: {
         '/api': {
@@ -46,7 +46,7 @@ export default defineConfig(({ mode }) => {
     },
     preview: {
       host: '0.0.0.0',
-      port: parseInt(process.env.PORT || '8443'),
+      port: parseInt(process.env.PORT || '4173'),
     },
   }
 })

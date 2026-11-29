@@ -26,7 +26,7 @@ export default function Footer() {
           </div>
           {[
             { title: "Product", links: ["Features","Architecture","Research","GitHub","Documentation"] },
-            { title: "Technology", links: ["Agentic AI","LLMs","RAG","Knowledge Graphs","Static Analysis"] },
+            { title: "Technology", links: ["Agentic AI","LLMs","Knowledge Graphs","Static Analysis"] },
             { title: "Connect", links: ["GitHub Repository","Research Paper","Chrome Extension","API Reference"] },
           ].map(col => (
             <div key={col.title}>
@@ -35,14 +35,14 @@ export default function Footer() {
                 {col.links.map(l => (
                   <a key={l} href="#" className="block text-sm text-gray-600 hover:text-gray-300 transition-colors">{l}</a>
                 ))}
-              </div>
+                    </div>
             </div>
           ))}
         </div>
         <div className="flex flex-col md:flex-row items-center justify-between pt-8 border-t border-white/[0.04] gap-4">
           <span className="font-mono text-xs text-gray-700">© 2026 RepoMind AI. All rights reserved.</span>
           <div className="flex flex-wrap gap-4">
-            {["AST Parsing","Knowledge Graphs","RAG","Multi-Agent AI"].map(t => (
+            {["AST Parsing","Knowledge Graphs"].map(t => (
               <span key={t} className="font-mono text-xs text-gray-800">{t}</span>
             ))}
           </div>
