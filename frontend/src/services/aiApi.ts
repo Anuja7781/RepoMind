@@ -1,5 +1,8 @@
 import type { RepositoryAnalysis } from "./analysisApi"
-import type { AgentOrchestration } from "./agentOrchestrator"
+import {
+  getAnalysisAuthorizationHeader,
+  saveAnalysisAccessKey,
+} from "./analysisAccess"
 
 export interface AIAnalysisOutput {
   provider: string
@@ -31,12 +34,20 @@ export interface AIAnalysisOutput {
   error_message?: string | null
 }
 
-export async function runAIReasoning(analysis: RepositoryAnalysis, orchestration?: AgentOrchestration): Promise<AIAnalysisOutput> {
+export async function runAIReasoning(analysis: RepositoryAnalysis): Promise<AIAnalysisOutput> {
+  const authorization = getAnalysisAuthorizationHeader()
   const response = await fetch("/api/ai/reason", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ analysis, agent_summary: orchestration ? { agents: orchestration.agents } : {} }),
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: authorization,
+    },
+    body: JSON.stringify({ analysis, agent_summary: {} }),
   })
+  if (response.status === 401) {
+    saveAnalysisAccessKey("")
+    throw new Error("The backend rejected the access key. Update it and retry.")
+  }
   const payload = await response.json().catch(() => null)
   if (!response.ok || !payload) throw new Error("AI reasoning request failed.")
   return payload as AIAnalysisOutput

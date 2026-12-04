@@ -2,10 +2,99 @@ import { defineConfig, type HtmlTagDescriptor, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import path from 'node:path'
+import fs from 'node:fs'
 
 import siteConfiguration from './.figma/make/site.json'
 
 const BACKEND_TARGET = process.env.REPOMIND_BACKEND_URL || 'http://127.0.0.1:8000'
+const EXTENSION_ID = process.env.REPOMIND_EXTENSION_ID?.trim() || ''
+const EXTENSION_ORIGIN = EXTENSION_ID ? `chrome-extension://${EXTENSION_ID}` : ''
+const EXTENSION_ID_PATTERN = /^[a-p]{32}$/
+const EXTENSION_API_PATHS = new Set(['/extension-api/analyze', '/extension-api/analysis-results'])
+const MAX_EXTENSION_TRANSFER_BODY_BYTES = 16 * 1024 * 1024
+
+function readBackendAccessKey(): string {
+  const configured = process.env.REPOMIND_ANALYSIS_ACCESS_KEY?.trim()
+  if (configured) return configured
+  try {
+    const envPath = path.resolve(__dirname, '../backend/.env')
+    const line = fs.readFileSync(envPath, 'utf8')
+      .split(/\r?\n/)
+      .find(entry => entry.startsWith('REPOMIND_ANALYSIS_ACCESS_KEY='))
+    return line?.slice('REPOMIND_ANALYSIS_ACCESS_KEY='.length).trim() ?? ''
+  } catch {
+    return ''
+  }
+}
+
+const BACKEND_ACCESS_KEY = readBackendAccessKey()
+
+if (EXTENSION_ID && !EXTENSION_ID_PATTERN.test(EXTENSION_ID)) {
+  throw new Error('REPOMIND_EXTENSION_ID must be the 32-character ID shown by Chrome.')
+}
+
+function extensionAnalysisProxy(): Plugin {
+  return {
+    name: 'repomind-extension-analysis-proxy',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const requestUrl = new URL(req.url || '/', 'http://127.0.0.1')
+        if (!requestUrl.pathname.startsWith('/extension-api')) return next()
+
+        const sendError = (status: number, detail: string) => {
+          res.statusCode = status
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          res.end(JSON.stringify({ detail }))
+        }
+
+        if (!EXTENSION_ORIGIN) {
+          return sendError(503, 'The local extension proxy is not configured.')
+        }
+        if (req.headers.origin !== EXTENSION_ORIGIN) {
+          return sendError(403, 'This extension origin is not allowed.')
+        }
+        res.setHeader('Access-Control-Allow-Origin', EXTENSION_ORIGIN)
+        res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
+        res.setHeader('Access-Control-Max-Age', '600')
+        res.setHeader('Vary', 'Origin')
+
+        if (req.method === 'OPTIONS') {
+          if (!EXTENSION_API_PATHS.has(requestUrl.pathname)) {
+            return sendError(404, 'The requested extension API route is not available.')
+          }
+          res.statusCode = 204
+          return res.end()
+        }
+        if (req.method !== 'POST') {
+          return sendError(405, 'Only POST requests are allowed.')
+        }
+        if (!EXTENSION_API_PATHS.has(requestUrl.pathname)) {
+          return sendError(404, 'The requested extension API route is not available.')
+        }
+        if (!req.headers['content-type']?.toLowerCase().startsWith('application/json')) {
+          return sendError(415, 'Extension requests must use application/json.')
+        }
+        if (!BACKEND_ACCESS_KEY) {
+          return sendError(503, 'The backend access key is not configured for the local proxy.')
+        }
+        if (requestUrl.pathname === '/extension-api/analysis-results') {
+          const contentLength = req.headers['content-length']
+          if (contentLength !== undefined) {
+            const declaredLength = Number(contentLength)
+            if (!Number.isSafeInteger(declaredLength) || declaredLength < 0) {
+              return sendError(400, 'Invalid Content-Length header.')
+            }
+            if (declaredLength > MAX_EXTENSION_TRANSFER_BODY_BYTES) {
+              return sendError(413, 'Dashboard transfer payload exceeds the 16 MiB limit.')
+            }
+          }
+        }
+        next()
+      })
+    },
+  }
+}
 
 // Vite config — https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
@@ -19,6 +108,7 @@ export default defineConfig(({ mode }) => {
       minify: !emitSourcemaps,
     },
     plugins: [
+      extensionAnalysisProxy(),
       react(),
       tailwindcss(),
       figmaSiteConfiguration(siteConfiguration),
@@ -32,20 +122,30 @@ export default defineConfig(({ mode }) => {
       },
     },
     server: {
-      host: '0.0.0.0',
-      port: parseInt(process.env.PORT || '8443'),
+      host: '127.0.0.1',
+      port: parseInt(process.env.PORT || '8445'),
       strictPort: true,
+      cors: false,
       proxy: {
+        '/extension-api': {
+          target: BACKEND_TARGET,
+          changeOrigin: true,
+          rewrite: (requestPath) => requestPath.replace(/^\/extension-api/, ''),
+          headers: { Authorization: `Bearer ${BACKEND_ACCESS_KEY}` },
+        },
         '/api': {
           target: BACKEND_TARGET,
           changeOrigin: true,
           rewrite: (path) => path.replace(/^\/api/, ''),
+          headers: BACKEND_ACCESS_KEY
+            ? { Authorization: `Bearer ${BACKEND_ACCESS_KEY}` }
+            : {},
         },
       },
       watch: { ignored: ['**/.figma/**'] },
     },
     preview: {
-      host: '0.0.0.0',
+      host: '127.0.0.1',
       port: parseInt(process.env.PORT || '8443'),
     },
   }

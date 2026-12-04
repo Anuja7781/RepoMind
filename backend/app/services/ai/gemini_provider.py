@@ -106,17 +106,15 @@ class GeminiProvider(AIProvider):
                 part_count = len(parts) if isinstance(parts, list) else 0
         diagnostic = (
             "Gemini response status=%s candidates=%s content_parts=%s "
-            "extracted_text_length=%s extracted_text_preview=%s"
+            "extracted_text_length=%s"
         )
         diagnostic_values = (
             response.status_code,
             candidate_count > 0,
             part_count,
             len(extracted_text),
-            extracted_text[:500],
         )
         logger.warning(diagnostic, *diagnostic_values)
-        print("GEMINI_DIAGNOSTIC " + diagnostic % diagnostic_values, flush=True)
         try:
             result = AIAnalysisOutput.model_validate(extract_json_from_gemini_response(payload))
         except (KeyError, IndexError, TypeError, ValueError) as error:

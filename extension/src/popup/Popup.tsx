@@ -6,6 +6,8 @@ import {
   createAnalysisTransfer,
   getLatestAnalysisTransferId,
   saveAnalysisForDashboard,
+  type AnalysisTransfer,
+  type RepositoryAnalysis,
 } from "../shared/analysisApi"
 import { getRepositoryUrlFromPage } from "../shared/repository"
 
@@ -20,6 +22,10 @@ export default function Popup() {
   const [notice, setNotice] = useState<{ kind: "success" | "error" | "warning"; message: string } | null>(null)
   const [isAnalyzing, setIsAnalyzing] = useState(false)
   const [transferId, setTransferId] = useState<string | null>(null)
+  const [completedAnalysis, setCompletedAnalysis] = useState<{
+    repositoryUrl: string
+    analysis: RepositoryAnalysis
+  } | null>(null)
   const requestInFlight = useRef(false)
 
   useEffect(() => {
@@ -49,7 +55,54 @@ export default function Popup() {
   }, [])
 
   const repositoryUrl = page.status === "repository" ? page.url : null
-  const DASHBOARD_BASE_URL = import.meta.env.VITE_DASHBOARD_URL || "http://localhost:8443"
+  const DASHBOARD_BASE_URL = import.meta.env.VITE_DASHBOARD_URL || "http://localhost:8445"
+
+  async function openDashboard(resultId: string) {
+    const dashboardUrl = new URL(DASHBOARD_BASE_URL)
+    dashboardUrl.searchParams.set("analysisResult", resultId)
+    await chrome.tabs.create({ url: dashboardUrl.toString() })
+  }
+
+  async function createDashboardTransfer(repositoryUrl: string, analysis: RepositoryAnalysis) {
+    let transfer: AnalysisTransfer
+    try {
+      transfer = await createAnalysisTransfer(analysis)
+    } catch (error) {
+      const message = error instanceof AnalysisApiError
+        ? error.message
+        : "Analysis completed, but dashboard transfer creation failed unexpectedly. Retry the transfer without reanalyzing."
+      if (!(error instanceof AnalysisApiError)) {
+        console.error("Dashboard transfer creation failed unexpectedly.", error)
+      }
+      setNotice({
+        kind: "error",
+        message: `${message} The completed analysis is retained; retry the dashboard transfer without re-analyzing.`,
+      })
+      return
+    }
+
+    setTransferId(transfer.result_id)
+    let warning = ""
+    try {
+      await saveAnalysisForDashboard(repositoryUrl, analysis, transfer.result_id)
+    } catch (error) {
+      console.error("Analysis transfer succeeded, but its session reference could not be saved.", error)
+      warning = " The local session reference could not be saved."
+    }
+    try {
+      await openDashboard(transfer.result_id)
+      setNotice({
+        kind: warning ? "warning" : "success",
+        message: `Analysis complete for ${analysis.owner}/${analysis.name} (${analysis.source_files_count} source files). Dashboard link expires in ${Math.ceil(transfer.expires_in_seconds / 60)} minutes; the dashboard was opened.${warning}`,
+      })
+    } catch (error) {
+      console.error("Could not open the RepoMind dashboard.", error)
+      setNotice({
+        kind: "warning",
+        message: `Analysis and dashboard transfer are ready for ${analysis.owner}/${analysis.name}, but the dashboard could not be opened. Use Open Dashboard to retry.${warning}`,
+      })
+    }
+  }
 
   async function handleAnalyzeClick() {
     if (!repositoryUrl || requestInFlight.current) return
@@ -58,6 +111,7 @@ export default function Popup() {
     setIsAnalyzing(true)
     setNotice(null)
     setTransferId(null)
+    setCompletedAnalysis(null)
     try {
       await clearLatestAnalysis()
     } catch (error) {
@@ -65,21 +119,8 @@ export default function Popup() {
     }
     try {
       const analysis = await analyzeRepository(repositoryUrl)
-      const transfer = await createAnalysisTransfer(analysis)
-      setTransferId(transfer.result_id)
-      try {
-        await saveAnalysisForDashboard(repositoryUrl, analysis, transfer.result_id)
-        setNotice({
-          kind: "success",
-          message: `Analysis complete for ${analysis.owner}/${analysis.name} (${analysis.source_files_count} source files). Dashboard link expires in ${Math.ceil(transfer.expires_in_seconds / 60)} minutes.`,
-        })
-      } catch (error) {
-        console.error("Analysis transfer succeeded, but its session reference could not be saved.", error)
-        setNotice({
-          kind: "warning",
-          message: `Analysis completed for ${analysis.owner}/${analysis.name}. Open the dashboard now; the link may not be available if the popup is closed.`,
-        })
-      }
+      setCompletedAnalysis({ repositoryUrl, analysis })
+      await createDashboardTransfer(repositoryUrl, analysis)
     } catch (error) {
       const message = error instanceof AnalysisApiError
         ? error.message
@@ -94,13 +135,25 @@ export default function Popup() {
     }
   }
 
+  async function handleRetryTransfer() {
+    if (!completedAnalysis || requestInFlight.current) return
+
+    requestInFlight.current = true
+    setIsAnalyzing(true)
+    setNotice(null)
+    try {
+      await createDashboardTransfer(completedAnalysis.repositoryUrl, completedAnalysis.analysis)
+    } finally {
+      requestInFlight.current = false
+      setIsAnalyzing(false)
+    }
+  }
+
   async function handleOpenDashboard() {
     if (!transferId) return
 
-    const dashboardUrl = new URL(DASHBOARD_BASE_URL)
-    dashboardUrl.searchParams.set("analysisResult", transferId)
     try {
-      await chrome.tabs.create({ url: dashboardUrl.toString() })
+      await openDashboard(transferId)
     } catch (error) {
       console.error("Could not open the RepoMind dashboard.", error)
       setNotice({ kind: "error", message: "Could not open the dashboard. Check Chrome tab permissions and try again." })
@@ -157,9 +210,11 @@ export default function Popup() {
         type="button"
         disabled={!repositoryUrl || isAnalyzing}
         aria-busy={isAnalyzing}
-        onClick={() => void handleAnalyzeClick()}
+        onClick={() => void (completedAnalysis && !transferId ? handleRetryTransfer() : handleAnalyzeClick())}
       >
-        {isAnalyzing ? "Analyzing Repository…" : "Analyze Repository"}
+        {isAnalyzing
+          ? completedAnalysis ? "Creating Dashboard Transfer…" : "Analyzing Repository…"
+          : completedAnalysis && !transferId ? "Retry Dashboard Transfer" : "Analyze Repository"}
         <span aria-hidden="true">{isAnalyzing ? <span className="spinner" /> : "→"}</span>
       </button>
 

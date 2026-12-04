@@ -69,6 +69,7 @@ export interface RepositoryAnalysis {
   ast_files_count: number
   source_files_skipped: number
   source_skip_reasons: Record<string, number>
+  analysis_warnings: string[]
 }
 
 export type StoredRepositoryAnalysis = Omit<RepositoryAnalysis, "source_files">
@@ -98,7 +99,9 @@ export class AnalysisApiError extends Error {
 
 const REPOSITORY_URL_PATTERN =
   /^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/
-const BACKEND_URL = (import.meta.env.VITE_BACKEND_URL || "http://127.0.0.1:8000").replace(/\/+$/, "")
+const EXTENSION_PROXY_URL = (
+  import.meta.env.VITE_EXTENSION_PROXY_URL || "http://127.0.0.1:8445/extension-api"
+).replace(/\/+$/, "")
 const LATEST_ANALYSIS_KEY = "repomind.latestAnalysis"
 const TRANSFER_ID_PATTERN = /^[A-Za-z0-9_-]{43}$/
 
@@ -161,6 +164,7 @@ function isRepositoryAnalysis(value: unknown): value is RepositoryAnalysis {
     (value.metrics === null || isRecord(value.metrics)) &&
     (value.documentation_analysis === null || isRecord(value.documentation_analysis)) &&
     typeof value.source_files_count === "number" &&
+    Array.isArray(value.analysis_warnings) &&
     typeof value.stars === "number" &&
     typeof value.forks === "number" &&
     typeof value.repository_size === "number" &&
@@ -185,8 +189,12 @@ function getDetailMessage(payload: unknown): string | null {
 }
 
 function getHttpErrorMessage(status: number, detail: string | null): string {
+  if (status === 401) return "The local analysis proxy could not authorize this request. Check the backend and proxy configuration."
+  if (status === 403 || status === 405) return "The local analysis proxy rejected this extension request. Check its extension ID configuration."
+  if (status === 503) return "The local analysis proxy or backend is unavailable. Check the local setup and try again."
   if (status === 404) return "GitHub could not find this repository, or it is not publicly accessible."
   if (status === 422) return detail ?? "The repository URL was rejected. Open a GitHub repository page and try again."
+  if (status === 413) return detail ?? "The repository exceeds the current analysis limits."
   if (status === 502) return "GitHub could not be reached or returned an error. Please try again later."
   if (status === 500 && detail?.toLowerCase().includes("token is not configured")) {
     return "The backend is missing its GitHub token. Configure GITHUB_TOKEN in the backend environment."
@@ -203,14 +211,14 @@ export async function analyzeRepository(repositoryUrl: string): Promise<Reposito
 
   let response: Response
   try {
-    response = await fetch(`${BACKEND_URL}/analyze`, {
+    response = await fetch(`${EXTENSION_PROXY_URL}/analyze`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ repository_url: trimmedUrl } satisfies AnalyzeRequest),
     })
   } catch {
     throw new AnalysisApiError(
-      `Could not connect to the RepoMind backend at ${BACKEND_URL}. Make sure it is running and that this extension origin is allowed by backend CORS.`,
+      `Could not connect to the RepoMind local proxy at ${EXTENSION_PROXY_URL}. Make sure the dashboard proxy is running.`,
       "connection",
     )
   }
@@ -248,22 +256,26 @@ export async function createAnalysisTransfer(
 ): Promise<AnalysisTransfer> {
   let response: Response
   try {
-    response = await fetch(`${BACKEND_URL}/analysis-results`, {
+    response = await fetch(`${EXTENSION_PROXY_URL}/analysis-results`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ analysis }),
     })
-  } catch {
+  } catch (error) {
+    const reason = error instanceof Error && error.message
+      ? ` (${error.message})`
+      : ""
     throw new AnalysisApiError(
-      `The analysis completed, but the backend at ${BACKEND_URL} could not create a dashboard transfer.`,
+      `Analysis completed, but the dashboard transfer request could not reach the local proxy at ${EXTENSION_PROXY_URL}${reason}.`,
       "connection",
     )
   }
 
   const payload: unknown = await response.json().catch(() => null)
   if (!response.ok) {
+    const detail = getDetailMessage(payload)
     throw new AnalysisApiError(
-      `The analysis completed, but the dashboard transfer failed: ${getHttpErrorMessage(response.status, getDetailMessage(payload))}`,
+      `Analysis completed, but dashboard transfer creation failed (HTTP ${response.status}): ${detail ?? "The proxy or backend rejected the transfer request."}`,
       "http",
       response.status,
     )

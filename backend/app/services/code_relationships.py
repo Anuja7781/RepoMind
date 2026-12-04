@@ -11,7 +11,7 @@ def build_code_relationships(
     module_paths = _module_paths(ast_analysis)
     entities = _entity_index(ast_analysis)
     edges: list[GraphEdge] = []
-    seen_edges: set[tuple[str, str, str]] = set()
+    edge_by_key: dict[tuple[str, str, str], GraphEdge] = {}
 
     for analysis in ast_analysis:
         if analysis.language != "python":
@@ -36,7 +36,14 @@ def build_code_relationships(
                     dependencies,
                 )
                 if target_id is not None:
-                    _add_edge(edges, seen_edges, caller_id, target_id, "calls")
+                    _add_edge(
+                        edges,
+                        edge_by_key,
+                        caller_id,
+                        target_id,
+                        "calls",
+                        call.line_number,
+                    )
 
         for class_analysis in analysis.class_details:
             class_id = _class_id(class_analysis)
@@ -51,7 +58,14 @@ def build_code_relationships(
                     dependencies,
                 )
                 if target_id is not None:
-                    _add_edge(edges, seen_edges, class_id, target_id, "inherits")
+                    _add_edge(
+                        edges,
+                        edge_by_key,
+                        class_id,
+                        target_id,
+                        "inherits",
+                        base.line_number,
+                    )
 
             for method in class_analysis.methods:
                 caller_id = _method_id(class_analysis, method)
@@ -67,7 +81,14 @@ def build_code_relationships(
                         dependencies,
                     )
                     if target_id is not None:
-                        _add_edge(edges, seen_edges, caller_id, target_id, "calls")
+                        _add_edge(
+                            edges,
+                            edge_by_key,
+                            caller_id,
+                            target_id,
+                            "calls",
+                            call.line_number,
+                        )
 
     return edges
 
@@ -319,13 +340,23 @@ def _unique(values: set[str]) -> str | None:
 
 def _add_edge(
     edges: list[GraphEdge],
-    seen_edges: set[tuple[str, str, str]],
+    edge_by_key: dict[tuple[str, str, str], GraphEdge],
     source: str,
     target: str,
     relationship: str,
+    source_line: int,
 ) -> None:
     key = (source, target, relationship)
-    if key in seen_edges:
+    existing = edge_by_key.get(key)
+    if existing is not None:
+        if source_line not in existing.source_lines:
+            existing.source_lines.append(source_line)
         return
-    seen_edges.add(key)
-    edges.append(GraphEdge(source=source, target=target, relationship=relationship))
+    edge = GraphEdge(
+        source=source,
+        target=target,
+        relationship=relationship,
+        source_lines=[source_line],
+    )
+    edge_by_key[key] = edge
+    edges.append(edge)

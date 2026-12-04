@@ -6,26 +6,27 @@ import react from "@vitejs/plugin-react"
 
 const extensionRoot = fileURLToPath(new URL(".", import.meta.url))
 
-function resolveBackendUrl(value: string): URL {
-  let backendUrl: URL
+function resolveExtensionProxyUrl(value: string): URL {
+  let proxyUrl: URL
   try {
-    backendUrl = new URL(value)
+    proxyUrl = new URL(value)
   } catch {
-    throw new Error("VITE_BACKEND_URL must be an absolute backend origin.")
+    throw new Error("VITE_EXTENSION_PROXY_URL must be an absolute local proxy URL.")
   }
 
-  const isLoopback = ["localhost", "127.0.0.1", "[::1]"].includes(backendUrl.hostname)
+  const isLoopback = ["localhost", "127.0.0.1", "[::1]"].includes(proxyUrl.hostname)
   if (
-    (backendUrl.protocol !== "https:" && !(backendUrl.protocol === "http:" && isLoopback)) ||
-    backendUrl.username ||
-    backendUrl.password ||
-    backendUrl.pathname !== "/" ||
-    backendUrl.search ||
-    backendUrl.hash
+    proxyUrl.protocol !== "http:" ||
+    !isLoopback ||
+    proxyUrl.username ||
+    proxyUrl.password ||
+    proxyUrl.pathname !== "/extension-api" ||
+    proxyUrl.search ||
+    proxyUrl.hash
   ) {
-    throw new Error("VITE_BACKEND_URL must be an HTTPS origin or an HTTP loopback origin, without credentials or a path.")
+    throw new Error("VITE_EXTENSION_PROXY_URL must use HTTP on a loopback host and the /extension-api path.")
   }
-  return backendUrl
+  return proxyUrl
 }
 
 function validateDashboardUrl(value: string): void {
@@ -48,14 +49,14 @@ function validateDashboardUrl(value: string): void {
   }
 }
 
-function extensionManifest(backendOrigin: string): Plugin {
+function extensionManifest(proxyOrigin: string): Plugin {
   return {
     name: "repomind-extension-manifest",
     closeBundle() {
       const source = resolve(extensionRoot, "public/manifest.json")
       const output = resolve(extensionRoot, "dist/manifest.json")
       const manifest = JSON.parse(readFileSync(source, "utf8")) as Record<string, unknown>
-      manifest.host_permissions = [`${backendOrigin}/*`]
+      manifest.host_permissions = [`${proxyOrigin}/*`]
       writeFileSync(output, `${JSON.stringify(manifest, null, 2)}\n`)
     },
   }
@@ -63,15 +64,18 @@ function extensionManifest(backendOrigin: string): Plugin {
 
 export default defineConfig(({ mode }) => {
   const environment = loadEnv(mode, extensionRoot, "")
-  const backendUrl = resolveBackendUrl(environment.VITE_BACKEND_URL || "http://127.0.0.1:8000")
-  const dashboardUrl = environment.VITE_DASHBOARD_URL || "http://localhost:8443"
+  const proxyUrl = resolveExtensionProxyUrl(
+    environment.VITE_EXTENSION_PROXY_URL || "http://127.0.0.1:8445/extension-api",
+  )
+  const dashboardUrl = environment.VITE_DASHBOARD_URL || "http://localhost:8445"
   validateDashboardUrl(dashboardUrl)
 
   return {
     base: "./",
-    plugins: [react(), extensionManifest(backendUrl.origin)],
+    plugins: [react(), extensionManifest(proxyUrl.origin)],
     define: {
       "import.meta.env.VITE_DASHBOARD_URL": JSON.stringify(dashboardUrl),
+      "import.meta.env.VITE_EXTENSION_PROXY_URL": JSON.stringify(proxyUrl.href.replace(/\/$/, "")),
     },
     build: {
       outDir: "dist",

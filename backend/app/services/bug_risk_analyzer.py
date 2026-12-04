@@ -135,6 +135,20 @@ class BugRiskAnalyzer:
             explanation=explanation,
             confidence=confidence,
             evidence=evidence,
+            line=(
+                ast_item.function_details[0].line_number
+                if ast_item and ast_item.function_details
+                else ast_item.class_details[0].line_number
+                if ast_item and ast_item.class_details
+                else 1
+            ),
+            symbol=(
+                ast_item.function_details[0].name
+                if ast_item and ast_item.function_details
+                else ast_item.class_details[0].name
+                if ast_item and ast_item.class_details
+                else None
+            ),
         )
 
     @staticmethod

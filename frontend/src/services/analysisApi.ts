@@ -1,3 +1,8 @@
+import {
+  getAnalysisAuthorizationHeader,
+  saveAnalysisAccessKey,
+} from "./analysisAccess"
+
 export interface AnalyzeRequest {
   repository_url: string
 }
@@ -73,6 +78,7 @@ export interface ArchitectureComponent {
   source_file_count: number
   representative_path: string | null
   confidence: string
+  evidence?: string[]
 }
 
 export interface ArchitectureRelationship {
@@ -102,6 +108,8 @@ export interface ArchitectureAnalysis {
 }
 
 export interface RepositoryAnalysis {
+  analysis_id?: string | null
+  normalized_repository_url?: string | null
   name: string
   owner: string
   description: string | null
@@ -112,6 +120,7 @@ export interface RepositoryAnalysis {
   languages: Record<string, number>
   structure: RepositoryStructureItem[]
   source_files: SourceFile[]
+  runtime_config_files?: SourceFile[]
   ast_analysis: ASTAnalysis[]
   dependency_analysis: DependencyAnalysis[]
   dependency_graph: DependencyGraph
@@ -124,20 +133,64 @@ export interface RepositoryAnalysis {
   tree_item_count: number
   source_files_count: number
   ast_files_count: number
+  source_files_skipped: number
+  source_skip_reasons: Record<string, number>
+  analysis_warnings: string[]
+  coverage?: AnalysisCoverage
+}
+
+export interface AnalysisCoverage {
+  status: "complete" | "partially_complete" | "incomplete" | "failed" | string
+  repository: string | null
+  branch: string | null
+  commit_id: string | null
+  analyzed_at: string | null
+  files_discovered: number
+  eligible_source_files: number
+  files_retrieved: number
+  files_analyzed: number
+  files_processed?: number
+  files_ast_parsed?: number
+  files_ast_parse_failed?: number
+  files_security_scanned?: number
+  files_bug_risk_analyzed?: number
+  files_dependency_graph_included?: number
+  files_failed: number
+  files_skipped: number
+  files_excluded?: number
+  files_retrieval_failed?: number
+  files_parse_failed?: number
+  ast_coverage_percent: number | null
+  graph_coverage_percent: number | null
+  languages_supported: string[]
+  languages_detected: string[]
+  methods_used: string[]
+  rules_version: string
+  limitations: string[]
+  warnings: string[]
 }
 
 export interface SecurityFinding {
   id: string
   rule: string
-  severity: "critical" | "high" | "medium" | "low"
+  severity: "critical" | "high" | "medium" | "low" | "informational"
   category: string
   title: string
   file: string
   line: number | null
+  line_end?: number | null
+  column?: number | null
   evidence: string
+  evidence_status?: string
   description: string
+  impact?: string | null
   recommendation: string
   confidence: "high" | "medium" | "low"
+  rule_id?: string | null
+  cwe?: string | null
+  owasp?: string | null
+  detection_method?: string
+  false_positive_cases?: string[]
 }
 
 export interface SecurityAnalysis {
@@ -149,11 +202,14 @@ export interface SecurityAnalysis {
   high_count: number
   medium_count: number
   low_count: number
+  informational_count?: number
   files_scanned: number
+  files_parse_failed?: number
   rules_applied: string[]
   rules_triggered: string[]
   files_skipped: number
   skipped_reasons: Record<string, number>
+  limitations?: string[]
 }
 
 export interface MetricsAnalysis {
@@ -212,6 +268,8 @@ export interface BugRiskFinding {
   explanation: string
   confidence: string
   evidence: Record<string, unknown>
+  line?: number | null
+  symbol?: string | null
 }
 
 export interface BugRiskSummary {
@@ -224,6 +282,8 @@ export interface BugRiskSummary {
   low_risk_count: number
   critical_count: number
   findings: BugRiskFinding[]
+  methodology?: string
+  formula?: string
 }
 
 export class AnalysisApiError extends Error {
@@ -237,15 +297,20 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-function isRepositoryAnalysis(value: unknown): value is RepositoryAnalysis {
-  return (
+export function isRepositoryAnalysis(value: unknown): value is RepositoryAnalysis {
+  if (!(
     isRecord(value) &&
+    typeof value.analysis_id === "string" &&
+    value.analysis_id.length > 0 &&
+    typeof value.normalized_repository_url === "string" &&
     typeof value.name === "string" &&
     typeof value.owner === "string" &&
     typeof value.default_branch === "string" &&
+    isRecord(value.coverage) &&
     isRecord(value.languages) &&
     Array.isArray(value.structure) &&
     Array.isArray(value.source_files) &&
+    Array.isArray(value.analysis_warnings) &&
     Array.isArray(value.ast_analysis) &&
     Array.isArray(value.dependency_analysis) &&
     isRecord(value.dependency_graph) &&
@@ -253,6 +318,44 @@ function isRepositoryAnalysis(value: unknown): value is RepositoryAnalysis {
     isRecord(value.architecture_analysis) &&
     isRecord(value.security_analysis) &&
     isRecord(value.bug_risk_analysis)
+  )) return false
+
+  const expectedPath = `${value.owner}/${value.name}`.toLocaleLowerCase()
+  return (
+    value.normalized_repository_url.toLocaleLowerCase()
+      === `https://github.com/${value.owner}/${value.name}`.toLocaleLowerCase()
+    && typeof value.coverage.repository === "string"
+    && value.coverage.repository.toLocaleLowerCase() === expectedPath
+    && value.coverage.branch === value.default_branch
+  )
+}
+
+function normalizeRepositoryUrl(repositoryUrl: string): {
+  url: string
+  owner: string
+  name: string
+} | null {
+  const match = /^https:\/\/github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+)\/?$/.exec(repositoryUrl.trim())
+  if (!match) return null
+  return {
+    url: `https://github.com/${match[1]}/${match[2]}`,
+    owner: match[1],
+    name: match[2],
+  }
+}
+
+function matchesRequestedRepository(
+  repository: RepositoryAnalysis,
+  requested: { url: string; owner: string; name: string },
+): boolean {
+  const path = `${repository.owner}/${repository.name}`.toLocaleLowerCase()
+  const expectedPath = `${requested.owner}/${requested.name}`.toLocaleLowerCase()
+  const coverage = repository.coverage
+  return (
+    path === expectedPath
+    && repository.normalized_repository_url?.toLocaleLowerCase() === requested.url.toLocaleLowerCase()
+    && coverage?.repository?.toLocaleLowerCase() === path
+    && coverage?.branch === repository.default_branch
   )
 }
 
@@ -269,16 +372,21 @@ function getDetailMessage(detail: unknown): string | null {
   return messages.length > 0 ? messages.join(' ') : null
 }
 
-export async function retrieveTransferredAnalysis(resultId: string): Promise<RepositoryAnalysis> {
+export async function retrieveTransferredAnalysis(resultId: string, signal?: AbortSignal): Promise<RepositoryAnalysis> {
   if (!/^[A-Za-z0-9_-]{43}$/.test(resultId)) {
     throw new AnalysisApiError("The dashboard result reference is missing or invalid.", 422)
   }
 
+  const authorization = getAnalysisAuthorizationHeader()
   let response: Response
   try {
     response = await fetch("/api/analysis-results/retrieve", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: authorization,
+      },
+      signal,
       body: JSON.stringify({ result_id: resultId }),
     })
   } catch {
@@ -287,6 +395,13 @@ export async function retrieveTransferredAnalysis(resultId: string): Promise<Rep
 
   const payload: unknown = await response.json().catch(() => null)
   if (!response.ok) {
+    if (response.status === 401) {
+      saveAnalysisAccessKey("")
+      throw new AnalysisApiError(
+        "The backend rejected the access key. Update it and retry.",
+        response.status,
+      )
+    }
     const detail = isRecord(payload) ? getDetailMessage(payload.detail) : null
     if (response.status === 404) {
       throw new AnalysisApiError(
@@ -308,18 +423,71 @@ export async function retrieveTransferredAnalysis(resultId: string): Promise<Rep
   return payload
 }
 
-export async function analyzeRepository(repositoryUrl: string): Promise<RepositoryAnalysis> {
-  const trimmedUrl = repositoryUrl.trim()
-  if (!/^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/.test(trimmedUrl)) {
-    throw new AnalysisApiError('Invalid GitHub repository URL.', 422)
+export async function retrieveAnalysisSnapshot(
+  analysisId: string,
+  signal?: AbortSignal,
+): Promise<RepositoryAnalysis> {
+  if (!analysisId || analysisId.length > 200) {
+    throw new AnalysisApiError("The saved analysis reference is invalid.", 422)
   }
 
   let response: Response
   try {
+    response = await fetch(
+      `/api/analysis-snapshots/${encodeURIComponent(analysisId)}`,
+      {
+        method: "GET",
+        headers: { Authorization: getAnalysisAuthorizationHeader() },
+        cache: "no-store",
+        signal,
+      },
+    )
+  } catch {
+    throw new Error("The RepoMind backend could not be reached while restoring the saved analysis.")
+  }
+
+  const payload: unknown = await response.json().catch(() => null)
+  if (!response.ok) {
+    const detail = isRecord(payload) ? getDetailMessage(payload.detail) : null
+    if (response.status === 401) {
+      saveAnalysisAccessKey("")
+      throw new AnalysisApiError("The backend rejected the access key. Update it and retry.", response.status)
+    }
+    if (response.status === 404) {
+      throw new AnalysisApiError(
+        detail ?? "The saved repository analysis has expired. Run the repository analysis again.",
+        response.status,
+      )
+    }
+    throw new AnalysisApiError(
+      detail ?? "The saved repository analysis could not be restored.",
+      response.status,
+    )
+  }
+  if (!isRepositoryAnalysis(payload)) {
+    throw new AnalysisApiError("The backend returned an unexpected saved analysis response.", response.status)
+  }
+  return payload
+}
+
+export async function analyzeRepository(repositoryUrl: string, signal?: AbortSignal): Promise<RepositoryAnalysis> {
+  const requested = normalizeRepositoryUrl(repositoryUrl)
+  if (!requested) {
+    throw new AnalysisApiError('Invalid GitHub repository URL.', 422)
+  }
+
+  const authorization = getAnalysisAuthorizationHeader()
+  let response: Response
+  try {
     response = await fetch('/api/analyze', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ repository_url: trimmedUrl } satisfies AnalyzeRequest),
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: authorization,
+      },
+      cache: "no-store",
+      body: JSON.stringify({ repository_url: requested.url } satisfies AnalyzeRequest),
+      signal,
     })
   } catch {
     throw new Error('Backend server is not reachable. Make sure FastAPI is running on port 8000.')
@@ -327,6 +495,19 @@ export async function analyzeRepository(repositoryUrl: string): Promise<Reposito
 
   const payload = await response.json().catch(() => null)
   if (!response.ok) {
+    if (response.status === 401) {
+      saveAnalysisAccessKey("")
+      throw new AnalysisApiError(
+        'The backend rejected the access key. Update it and retry.',
+        response.status,
+      )
+    }
+    if (response.status === 413) {
+      const detail = payload && typeof payload === 'object' && 'detail' in payload
+        ? getDetailMessage(payload.detail)
+        : null
+      throw new AnalysisApiError(detail ?? 'The repository exceeds the current analysis limits.', response.status)
+    }
     const detail = payload && typeof payload === 'object' && 'detail' in payload
       ? getDetailMessage(payload.detail)
       : null
@@ -337,5 +518,14 @@ export async function analyzeRepository(repositoryUrl: string): Promise<Reposito
     throw new AnalysisApiError(detail ?? 'Repository analysis failed.', response.status)
   }
 
-  return payload as RepositoryAnalysis
+  if (!isRepositoryAnalysis(payload)) {
+    throw new AnalysisApiError("The backend returned an unexpected analysis response.", response.status)
+  }
+  if (!matchesRequestedRepository(payload, requested)) {
+    throw new AnalysisApiError(
+      `The backend returned analysis data for ${payload.owner}/${payload.name}, not ${requested.owner}/${requested.name}.`,
+      response.status,
+    )
+  }
+  return payload
 }

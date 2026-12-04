@@ -1,14 +1,15 @@
-from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel
 
 from app.schemas import RepositoryAnalysis
+from app.services.analysis_access import require_analysis_access
 from app.services.analysis_transfer_store import (
     AnalysisTransferStore,
     AnalysisTransferStoreFullError,
 )
 
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_analysis_access)])
 
 
 class AnalysisTransferRequest(BaseModel):
@@ -67,5 +68,33 @@ async def retrieve_analysis_transfer(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Analysis result reference is invalid or has expired.",
+        )
+    if analysis.analysis_id:
+        try:
+            _store_from_request(request).store_snapshot(analysis)
+        except AnalysisTransferStoreFullError as error:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The repository analysis could not be retained for restoration. Run repository analysis again.",
+            ) from error
+    return analysis
+
+
+@router.get(
+    "/analysis-snapshots/{analysis_id}",
+    response_model=RepositoryAnalysis,
+)
+async def retrieve_analysis_snapshot(
+    analysis_id: str,
+    request: Request,
+    response: Response,
+) -> RepositoryAnalysis:
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    analysis = _store_from_request(request).retrieve_snapshot(analysis_id)
+    if analysis is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="The repository analysis snapshot is unavailable or expired. Run repository analysis again.",
         )
     return analysis

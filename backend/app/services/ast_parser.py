@@ -7,6 +7,7 @@ from app.schemas import (
     ClassAnalysis,
     FunctionAnalysis,
     ImportBinding,
+    SignatureParameter,
     SourceFile,
 )
 
@@ -19,7 +20,11 @@ class ASTParser:
         try:
             tree = ast.parse(source_file.content, filename=source_file.path)
         except SyntaxError:
-            return ASTAnalysis(path=source_file.path, language=source_file.language)
+            return ASTAnalysis(
+                path=source_file.path,
+                language=source_file.language,
+                syntax_error=True,
+            )
 
         imports = [
             imported_name
@@ -74,6 +79,8 @@ class ASTParser:
             path=path,
             line_number=node.lineno,
             parameters=cls._parameters(node.args),
+            parameter_details=cls._parameter_details(node.args),
+            return_annotation=cls._expression_name(node.returns) if node.returns else None,
             call_references=cls._call_references(node),
         )
 
@@ -114,6 +121,26 @@ class ASTParser:
                         CallReference(
                             expression=expression,
                             line_number=call_node.lineno,
+                            positional_arguments=[
+                                cls._expression_name(argument) or "dynamic"
+                                for argument in call_node.args
+                                if not isinstance(argument, ast.Starred)
+                            ],
+                            keyword_arguments={
+                                keyword.arg: (
+                                    cls._expression_name(keyword.value) or "dynamic"
+                                )
+                                for keyword in call_node.keywords
+                                if keyword.arg is not None
+                            },
+                            has_star_arguments=any(
+                                isinstance(argument, ast.Starred)
+                                for argument in call_node.args
+                            ),
+                            has_keyword_unpacking=any(
+                                keyword.arg is None
+                                for keyword in call_node.keywords
+                            ),
                         )
                     )
                 self.generic_visit(call_node)
@@ -149,6 +176,69 @@ class ASTParser:
         if arguments.kwarg is not None:
             parameters.append(arguments.kwarg.arg)
         return parameters
+
+    @staticmethod
+    def _default_expression(arguments: ast.arguments) -> dict[str, str | None]:
+        posonly = list(arguments.posonlyargs)
+        positional = posonly + list(arguments.args)
+        defaults = [None] * (len(positional) - len(arguments.defaults)) + [
+            ast.unparse(default) if hasattr(ast, "unparse") else "<default>"
+            for default in arguments.defaults
+        ]
+        result = {
+            argument.arg: default
+            for argument, default in zip(positional, defaults)
+        }
+        kw_defaults = zip(arguments.kwonlyargs, arguments.kw_defaults)
+        result.update({
+            argument.arg: (
+                ast.unparse(default) if default is not None and hasattr(ast, "unparse")
+                else "<default>" if default is not None
+                else None
+            )
+            for argument, default in kw_defaults
+        })
+        return result
+
+    @classmethod
+    def _parameter_details(cls, arguments: ast.arguments) -> list[SignatureParameter]:
+        defaults = cls._default_expression(arguments)
+        details: list[SignatureParameter] = []
+        posonly = list(arguments.posonlyargs)
+        regular = list(arguments.args)
+        all_positional = posonly + regular
+        for argument in all_positional:
+            kind = "positional_only" if argument in posonly else "positional_or_keyword"
+            details.append(SignatureParameter(
+                name=argument.arg,
+                kind=kind,
+                required=defaults.get(argument.arg) is None,
+                default_value=defaults.get(argument.arg),
+                annotation=cls._expression_name(argument.annotation) if argument.annotation else None,
+            ))
+        if arguments.vararg:
+            details.append(SignatureParameter(
+                name=arguments.vararg.arg,
+                kind="var_positional",
+                required=False,
+                annotation=cls._expression_name(arguments.vararg.annotation) if arguments.vararg.annotation else None,
+            ))
+        for argument in arguments.kwonlyargs:
+            details.append(SignatureParameter(
+                name=argument.arg,
+                kind="keyword_only",
+                required=defaults.get(argument.arg) is None,
+                default_value=defaults.get(argument.arg),
+                annotation=cls._expression_name(argument.annotation) if argument.annotation else None,
+            ))
+        if arguments.kwarg:
+            details.append(SignatureParameter(
+                name=arguments.kwarg.arg,
+                kind="var_keyword",
+                required=False,
+                annotation=cls._expression_name(arguments.kwarg.annotation) if arguments.kwarg.annotation else None,
+            ))
+        return details
 
     @staticmethod
     def _import_names(node: ast.Import | ast.ImportFrom) -> list[str]:

@@ -11,7 +11,13 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.routers.analysis import router as analysis_router
 from app.routers.analysis_transfer import router as analysis_transfer_router
+from app.routers.architecture_drift import router as architecture_drift_router
+from app.routers.impact import router as impact_router
+from app.services.analysis_access import AnalysisRateLimiter
+from app.services.architecture_drift_store import ArchitectureDriftStore
+from app.services.impact_analysis_store import ImpactAnalysisStore
 from app.services.analysis_transfer_store import AnalysisTransferStore
+from app.services.request_size_limit import RequestSizeLimitMiddleware
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
@@ -19,6 +25,8 @@ DEFAULT_CORS_ORIGINS = [
     "http://localhost:5173",
     "http://localhost:5174",
     "http://127.0.0.1:5173",
+    "http://localhost:8443",
+    "http://127.0.0.1:8443",
 ]
 EXTENSION_ID_PATTERN = re.compile(r"^[a-p]{32}$")
 
@@ -83,15 +91,25 @@ def create_app(analysis_transfer_store: AnalysisTransferStore | None = None) -> 
 
     application = FastAPI(title="RepoMind AI", lifespan=lifespan)
     application.state.analysis_transfer_store = transfer_store
+    application.state.architecture_drift_store = ArchitectureDriftStore()
+    application.state.impact_analysis_store = ImpactAnalysisStore()
     application.add_middleware(
         CORSMiddleware,
         allow_origins=get_cors_origins(),
         allow_credentials=False,
         allow_methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["Content-Type"],
+        allow_headers=["Content-Type", "Authorization"],
     )
+    application.state.analysis_rate_limiter = AnalysisRateLimiter()
+    application.state.invalid_analysis_attempt_limiter = AnalysisRateLimiter(
+        max_requests=5,
+        window_seconds=60,
+    )
+    application.add_middleware(RequestSizeLimitMiddleware)
     application.include_router(analysis_router)
     application.include_router(analysis_transfer_router)
+    application.include_router(architecture_drift_router)
+    application.include_router(impact_router)
 
     @application.get("/")
     def root():

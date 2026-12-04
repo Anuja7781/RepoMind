@@ -1,11 +1,12 @@
 import { useState, useRef, useEffect } from "react"
 import { motion, AnimatePresence } from "framer-motion"
-import { GitBranch as GitBranchIcon, Loader2, CheckCircle2, ChevronRight, AlertTriangle, GitBranch, Star, GitFork } from "lucide-react"
-import { PRESET_REPOS, ANALYSIS_PHASES } from "@/data/mockRepo"
+import { GitBranch as GitBranchIcon, Loader2, CheckCircle2, ChevronRight, ChevronDown, AlertTriangle, GitBranch, Star, GitFork } from "lucide-react"
+import { PRESET_REPOS } from "@/data/mockRepo"
 import { useAnalysis } from "@/hooks/useAnalysis"
+import type { InitialAnalysisRequest } from "@/hooks/useAnalysis"
 import type { BugRiskSummary, RepositoryAnalysis } from "@/services/analysisApi"
-import { orchestrateAgents, type AgentResult } from "@/services/agentOrchestrator"
 import ArchitectureGraph from "./ArchitectureGraph"
+import AnalysisCoveragePanel from "./AnalysisCoveragePanel"
 import KnowledgeGraph from "./KnowledgeGraph"
 import RepositoryTree from "./RepositoryTree"
 import SecurityPanel from "./SecurityPanel"
@@ -14,7 +15,12 @@ import DocumentationPanel from "./DocumentationPanel"
 import AIInsights from "./AIInsights"
 
 // ─── Analysis Input ──────────────────────────────────────────────────────────
-function AnalysisInput({ repoUrl, setRepoUrl, onStart }: { repoUrl: string; setRepoUrl: (u: string) => void; onStart: () => void }) {
+function AnalysisInput({ repoUrl, setRepoUrl, onStart, submitLabel }: {
+  repoUrl: string
+  setRepoUrl: (u: string) => void
+  onStart: (repositoryUrl: string) => void
+  submitLabel: string
+}) {
   const inputRef = useRef<HTMLInputElement>(null)
 
   return (
@@ -29,17 +35,17 @@ function AnalysisInput({ repoUrl, setRepoUrl, onStart }: { repoUrl: string; setR
               ref={inputRef}
               value={repoUrl}
               onChange={e => setRepoUrl(e.target.value)}
-              onKeyDown={e => e.key === "Enter" && onStart()}
+              onKeyDown={e => e.key === "Enter" && onStart(repoUrl)}
               placeholder="https://github.com/owner/repository"
               className="flex-1 bg-transparent text-base text-gray-200 placeholder-gray-600 outline-none font-mono"
             />
           </div>
           {/* Analyze button */}
           <button
-            onClick={() => onStart()}
+            onClick={() => onStart(repoUrl)}
             className="btn-primary text-white font-semibold px-8 py-4 flex items-center justify-center gap-2 text-sm shrink-0 rounded-none sm:rounded-r-2xl"
           >
-            <span>Analyze Repository</span>
+            <span>{submitLabel}</span>
             <ChevronRight size={16} />
           </button>
         </div>
@@ -60,130 +66,76 @@ function AnalysisInput({ repoUrl, setRepoUrl, onStart }: { repoUrl: string; setR
 }
 
 // ─── Analysis Progress ───────────────────────────────────────────────────────
-function AnalysisProgress({ currentPhase, phaseProgress, repoUrl }: {
-  currentPhase: number; phaseProgress: number; repoUrl: string
+function AnalysisProgress({ repoUrl }: {
+  repoUrl: string
 }) {
   return (
     <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="max-w-3xl mx-auto"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      className="fixed inset-0 z-[80] flex min-h-screen flex-col items-center justify-center overflow-hidden px-6 text-center"
+      style={{ background: "radial-gradient(circle at 50% 20%, rgba(91,80,240,0.16), transparent 34%), #0d0d18" }}
+      role="status"
+      aria-live="polite"
     >
-      {/* Repo card */}
-      <div className="glass rounded-2xl p-5 mb-6 flex items-center gap-4">
-        <div className="w-10 h-10 rounded-xl bg-violet-500/15 border border-violet-500/30 flex items-center justify-center">
-          <GitBranch size={18} className="text-violet-400" />
+      <div className="absolute inset-0 grid-bg opacity-60" />
+      <motion.div
+        initial={{ scale: 0.92, opacity: 0 }}
+        animate={{ scale: 1, opacity: 1 }}
+        transition={{ duration: 0.35 }}
+        className="relative max-w-2xl"
+      >
+        <div className="mx-auto mb-8 flex h-20 w-20 items-center justify-center rounded-2xl border border-violet-500/30 bg-violet-500/10 shadow-[0_0_60px_rgba(91,80,240,0.18)]">
+          <Loader2 size={34} className="animate-spin text-violet-400" />
         </div>
-        <div className="flex-1 min-w-0">
-          <div className="font-semibold text-white truncate">{repoUrl}</div>
-          <div className="text-xs text-gray-500 truncate">Waiting for the backend analysis response</div>
+        <div className="section-label mb-4">Repository analysis</div>
+        <h1 className="font-black text-white" style={{ fontSize: "clamp(1.8rem, 5vw, 3.5rem)" }}>
+          Inspecting repository evidence
+        </h1>
+        <div className="mx-auto mt-5 max-w-xl truncate rounded-xl border border-white/[0.08] bg-white/[0.03] px-4 py-3 font-mono text-sm text-gray-300">
+          {repoUrl}
         </div>
-      </div>
-
-      {/* Phase progress */}
-      <div className="space-y-3">
-        {ANALYSIS_PHASES.map((phase, i) => {
-          const done = i < currentPhase
-          const active = i === currentPhase
-          const pending = i > currentPhase
-
-          return (
-            <motion.div
-              key={phase.id}
-              initial={{ opacity: 0, x: -10 }}
-              animate={{ opacity: pending ? 0.4 : 1, x: 0 }}
-              transition={{ delay: i * 0.05 }}
-              className="rounded-xl px-4 py-3 flex items-center gap-4 transition-all"
-              style={{ backgroundColor: active ? "rgba(124,58,237,0.08)" : "rgba(14,14,26,0.7)", border: `1px solid ${active ? "rgba(124,58,237,0.3)" : "rgba(255,255,255,0.05)"}` }}
+        <p className="mx-auto mt-5 max-w-lg text-sm leading-relaxed text-gray-500">
+          Waiting for GitHub retrieval and backend source analysis to complete. RepoMind is not applying completion percentages or simulated agent stages.
+        </p>
+        <div className="mt-8 flex flex-wrap justify-center gap-2">
+          {[
+            "Connecting to GitHub",
+            "Retrieving repository structure",
+            "Parsing source code",
+            "Building dependency relationships",
+            "Running static analysis",
+            "Preparing repository insights",
+          ].map((message, index) => (
+            <span
+              key={message}
+              className="rounded-full border border-violet-400/15 bg-violet-400/[0.05] px-3 py-1.5 text-xs text-gray-400"
+              style={{ animation: `pulse-soft 2.4s ease-in-out ${index * 0.12}s infinite` }}
             >
-              {/* Status icon */}
-              <div className="w-6 h-6 rounded-full flex items-center justify-center shrink-0">
-                {done
-                  ? <CheckCircle2 size={16} className="text-green-400" />
-                  : active
-                    ? <Loader2 size={16} className="text-violet-400 animate-spin" />
-                    : <div className="w-3 h-3 rounded-full bg-gray-700" />
-                }
-              </div>
-
-              <div className="flex-1 min-w-0">
-                <div className={`text-sm font-medium ${done ? "text-gray-400" : active ? "text-white" : "text-gray-600"}`}>
-                  {phase.label}
-                </div>
-                {active && <div className="text-xs text-gray-500 mt-0.5">{phase.description}</div>}
-              </div>
-
-              {/* Progress bar or done */}
-              <div className="shrink-0 w-32">
-                {active ? (
-                  <div>
-                    <div className="flex justify-between text-xs font-mono mb-1">
-                      <span className="text-violet-400">running</span>
-                      <span className="text-gray-500">{Math.round(phaseProgress)}%</span>
-                    </div>
-                    <div className="h-1 bg-white/10 rounded-full">
-                      <motion.div
-                        className="h-full rounded-full bg-violet-500"
-                        animate={{ width: `${phaseProgress}%` }}
-                        transition={{ duration: 0.1 }}
-                      />
-                    </div>
-                  </div>
-                ) : done ? (
-                  <span className="font-mono text-xs text-green-400">complete</span>
-                ) : (
-                  <span className="font-mono text-xs text-gray-700">queued</span>
-                )}
-              </div>
-            </motion.div>
-          )
-        })}
-      </div>
+              {message}
+            </span>
+          ))}
+        </div>
+      </motion.div>
     </motion.div>
   )
 }
 
-// ─── Agents tab ───────────────────────────────────────────────────────────────
-function AgentsTab({ repository }: { repository: RepositoryAnalysis }) {
-  const orchestration = orchestrateAgents(repository)
-  const [selectedId, setSelectedId] = useState<string | null>(null)
-  const selected = orchestration.agents.find(agent => agent.id === selectedId) ?? null
-  const colors: Record<string, string> = { repository: "#818cf8", architecture: "#06b6d4", dependencies: "#a78bfa", security: "#f87171", "bug-risk": "#fb923c", metrics: "#34d399", documentation: "#fbbf24", "knowledge-graph": "#22d3ee", reasoning: "#c4b5fd" }
-  const statusColor: Record<AgentResult["status"], string> = { READY: "#64748b", RUNNING: "#a5b4fc", COMPLETED: "#34d399", NO_DATA: "#fbbf24", FAILED: "#f87171" }
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-3 mb-5">
-        <div className="section-label">Agent Pipeline · {orchestration.repository}</div>
-        <div className="flex-1 h-px bg-[#1e1e35]" />
-        <span className="text-xs font-mono px-2 py-1 rounded text-gray-400 border border-white/10">Deterministic inputs</span>
-      </div>
-      <div className="space-y-2">
-      {orchestration.agents.map((agent, index) => (
-        <div key={agent.id}>
-          <button onClick={() => setSelectedId(selectedId === agent.id ? null : agent.id)} className="w-full text-left flex items-center gap-4 px-4 py-3 rounded-xl border border-white/[0.08] bg-[#0e0e1a] hover:border-white/20 transition-colors">
-          <div className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: colors[agent.id] }} />
-          <div className="flex-1 min-w-0">
-            <div className="text-sm font-semibold text-white">{agent.name}</div>
-            <div className="text-xs text-gray-500">Input: {agent.inputSource}</div>
-          </div>
-          <div className="text-right shrink-0">
-            <div className="font-mono text-xs" style={{ color: statusColor[agent.status] }}>{agent.status}</div>
-            <div className="text-xs text-gray-600">{agent.output}</div>
-          </div>
-          <div className="text-xs text-gray-500 shrink-0">{agent.evidenceCount} evidence</div>
-          </button>
-          {index < orchestration.agents.length - 1 && <div className="h-3 border-l border-dashed border-cyan-400/30 ml-5" />}
-          {selected?.id === agent.id && <div className="mt-2 ml-5 rounded-xl border border-cyan-400/15 bg-cyan-400/[0.03] p-4"><div className="text-xs text-gray-300">{agent.summary}</div><div className="mt-3 flex flex-wrap gap-2">{agent.evidence.map(item => <span key={item} className="rounded border border-white/10 px-2 py-1 text-xs text-gray-500">{item}</span>)}</div></div>}
-        </div>
-      ))}
-      </div>
-      <div className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-4 text-xs text-gray-500">AI Reasoning Agent is intentionally <span className="text-yellow-300">NO_DATA</span> until an LLM provider is configured. Deterministic analysis remains the source of truth.</div>
-    </div>
-  )
+// ─── Bug Prediction tab ────────────────────────────────────────────────────────
+function contributionEntries(evidence: Record<string, unknown>): [string, number][] {
+  if (typeof evidence.contributions !== "object" || evidence.contributions === null) return []
+  return Object.entries(evidence.contributions as Record<string, unknown>)
+    .filter((entry): entry is [string, number] => typeof entry[1] === "number")
 }
 
-// ─── Bug Prediction tab ────────────────────────────────────────────────────────
-function BugPredictionTab({ bugRisk: suppliedBugRisk }: { bugRisk?: BugRiskSummary | null }) {
+export function BugPredictionTab({ bugRisk: suppliedBugRisk }: { bugRisk?: BugRiskSummary | null }) {
+  const [query, setQuery] = useState("")
+  const [levelFilter, setLevelFilter] = useState("all")
+  const [sortBy, setSortBy] = useState("score")
+  const [showAllFiles, setShowAllFiles] = useState(false)
+  useEffect(() => {
+    setShowAllFiles(false)
+  }, [suppliedBugRisk])
   if (!suppliedBugRisk || suppliedBugRisk.status === "unavailable" || suppliedBugRisk.status === "failed") {
     return <div className="rounded-xl border border-white/[0.06] bg-[#0e0e1a] p-6 text-center text-sm text-gray-500">Bug Risk analysis unavailable. No risk findings are being inferred.</div>
   }
@@ -216,39 +168,137 @@ function BugPredictionTab({ bugRisk: suppliedBugRisk }: { bugRisk?: BugRiskSumma
       </div>
       <div className="rounded-xl border border-white/[0.08] bg-white/[0.02] px-4 py-3 mb-6 text-xs text-gray-400">
         Predicted Bug Risk uses deterministic static heuristics from this repository's source evidence. It does not prove that a defect exists.
+        {bugRisk.formula && <div className="mt-2 text-gray-500">{bugRisk.formula}</div>}
       </div>
-      {groups.map(group => {
-        const findings = bugRisk.findings.filter(finding => finding.level === group.level)
+      <div className="mb-6 grid gap-4 md:grid-cols-2">
+        <div className="rounded-xl border border-white/[0.08] bg-[#12121f] p-4">
+          <div className="mb-3 text-xs font-mono uppercase tracking-widest text-gray-500">Risk distribution</div>
+          <div className="flex h-28 items-end gap-3">
+            {groups.map(group => {
+              const count = bugRisk.findings.filter(finding => finding.level === group.level).length
+              const max = Math.max(1, ...groups.map(item => bugRisk.findings.filter(finding => finding.level === item.level).length))
+              return (
+                <div key={group.level} className="flex h-full flex-1 flex-col justify-end text-center">
+                  <div className="mb-1 font-mono text-xs text-gray-300">{count}</div>
+                  <div className="mx-auto w-full max-w-14 rounded-t-md" style={{ height: `${(count / max) * 72}px`, backgroundColor: `${group.color}55`, border: `1px solid ${group.color}55` }} />
+                  <div className="mt-2 text-[10px] text-gray-500">{group.label.replace(" Risk Files", "")}</div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+        <div className="rounded-xl border border-white/[0.08] bg-[#12121f] p-4">
+          <div className="mb-3 text-xs font-mono uppercase tracking-widest text-gray-500">Complexity vs. coupling</div>
+          <div className="relative h-28 overflow-hidden rounded-lg border border-white/[0.06] bg-[#0a0a0f]">
+            {bugRisk.findings.filter(finding => Number(finding.evidence.ast_complexity) >= 0).slice(0, 80).map((finding, index) => {
+              const complexity = Number(finding.evidence.ast_complexity ?? 0)
+              const coupling = Number(finding.evidence.dependency_count ?? 0) + Number(finding.evidence.dependent_count ?? 0) + Number(finding.evidence.entity_relationship_count ?? 0)
+              return <span key={`${finding.path}-${index}`} title={`${finding.path}: complexity ${complexity}, coupling ${coupling}, risk ${finding.score}`} className="absolute h-2 w-2 rounded-full" style={{ left: `${Math.min(96, complexity / 300 * 100)}%`, bottom: `${Math.min(96, coupling / 20 * 100)}%`, backgroundColor: scoreColor(finding.score), opacity: 0.8 }} />
+            })}
+            <span className="absolute bottom-2 left-2 text-[9px] text-gray-600">Complexity →</span>
+            <span className="absolute left-2 top-2 text-[9px] text-gray-600">Coupling</span>
+          </div>
+        </div>
+      </div>
+      <div className="mb-5 flex flex-wrap gap-2">
+        <input value={query} onChange={event => { setQuery(event.target.value); setShowAllFiles(false) }} placeholder="Search file, symbol or factor" className="min-w-[220px] flex-1 rounded-lg border border-white/[0.08] bg-[#0a0a0f] px-3 py-2 text-xs text-gray-300" />
+        <select value={levelFilter} onChange={event => { setLevelFilter(event.target.value); setShowAllFiles(false) }} className="rounded-lg border border-white/[0.08] bg-[#0a0a0f] px-3 py-2 text-xs text-gray-300">
+          <option value="all">All risk levels</option><option value="critical">Critical</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option>
+        </select>
+        <select value={sortBy} onChange={event => { setSortBy(event.target.value); setShowAllFiles(false) }} className="rounded-lg border border-white/[0.08] bg-[#0a0a0f] px-3 py-2 text-xs text-gray-300">
+          <option value="score">Highest risk first</option>
+          <option value="path">File path</option>
+          <option value="complexity">Highest complexity</option>
+          <option value="coupling">Highest coupling</option>
+        </select>
+      </div>
+      {(() => {
+        const filtered = bugRisk.findings
+          .filter(finding => levelFilter === "all" || finding.level === levelFilter)
+          .filter(finding => `${finding.path} ${finding.symbol ?? ""} ${finding.factors.join(" ")}`.toLowerCase().includes(query.trim().toLowerCase()))
+          .sort((left, right) => {
+            if (sortBy === "path") return left.path.localeCompare(right.path)
+            if (sortBy === "complexity") return Number(right.evidence.ast_complexity ?? -1) - Number(left.evidence.ast_complexity ?? -1)
+            if (sortBy === "coupling") {
+              const coupling = (finding: typeof left) => Number(finding.evidence.dependency_count ?? 0) + Number(finding.evidence.dependent_count ?? 0) + Number(finding.evidence.entity_relationship_count ?? 0)
+              return coupling(right) - coupling(left)
+            }
+            return right.score - left.score || left.path.localeCompare(right.path)
+          })
+        const searchIsActive = query.trim().length > 0
+        const visible = searchIsActive || showAllFiles ? filtered : filtered.slice(0, 5)
+        if (visible.length === 0) return <div className="rounded-xl border border-white/[0.06] bg-[#0e0e1a] p-6 text-center text-sm text-gray-500">No files match the active filters.</div>
         return (
-          <div key={group.level} className="mb-6">
-            <div className="section-label mb-3" style={{ color: group.color }}>{group.label} ({findings.length})</div>
-            <div className="space-y-2">
-              {findings.length === 0 && <div className="text-xs text-gray-600 px-1">No files in this risk level.</div>}
-              {findings.map(finding => (
-                <div key={finding.path} className="px-4 py-3 glass rounded-xl">
-                  <div className="flex items-start gap-4">
-                    <div className="flex-1 min-w-0">
-                      <div className="font-mono text-sm text-white break-all">{finding.path}</div>
-                      <div className="flex gap-2 mt-2 flex-wrap text-xs text-gray-500">
-                        <span>Complexity: {String(finding.evidence.ast_complexity ?? "unavailable")}</span>
-                        <span>Coupling: {String(finding.evidence.dependency_count ?? 0)} deps / {String(finding.evidence.dependent_count ?? 0)} dependents</span>
-                        <span>Documentation: {finding.evidence.documentation_coverage_percent == null ? "unavailable" : `${finding.evidence.documentation_coverage_percent}%`}</span>
-                        <span>Security: {String(finding.evidence.security_finding_count ?? 0)} findings</span>
-                      </div>
+          <div className="space-y-2">
+            <div className="text-xs text-gray-500" aria-live="polite">
+              {searchIsActive
+                ? `Showing all ${filtered.length} matching files from the full result set.`
+                : `Showing ${visible.length} of ${filtered.length} ranked files${showAllFiles ? "" : " (top five first)"}.`}
+            </div>
+            {visible.map(finding => (
+              <details key={finding.path} className="rounded-xl border border-white/[0.08] bg-[#12121f] overflow-hidden">
+                <summary className="cursor-pointer list-none px-4 py-3">
+                  <div className="flex items-start gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="break-all font-mono text-sm text-white">{finding.path}{finding.line ? `:${finding.line}` : ""}</div>
+                      {finding.symbol && <div className="mt-1 text-xs text-gray-500">{finding.symbol}</div>}
+                      {finding.factors.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {finding.factors.slice(0, 3).map(factor => (
+                            <span key={factor} className="rounded border border-white/[0.08] px-2 py-1 text-[10px] text-gray-400">{factor}</span>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                    <div className="text-right shrink-0">
-                      <div className="font-mono font-black" style={{ color: scoreColor(finding.score) }}>{finding.score}</div>
+                    <div className="shrink-0 text-right">
+                      <div className="font-mono text-xl font-black" style={{ color: scoreColor(finding.score) }}>{finding.score}</div>
                       <div className="text-xs capitalize" style={{ color: scoreColor(finding.score) }}>{finding.level}</div>
                     </div>
+                    <ChevronDown size={14} className="mt-1 shrink-0 text-gray-500" />
                   </div>
-                  {finding.factors.length > 0 && <div className="flex gap-2 mt-3 flex-wrap">{finding.factors.map(factor => <span key={factor} className="text-xs text-gray-400 border border-white/[0.08] rounded px-2 py-1">{factor}</span>)}</div>}
-                  <div className="text-xs text-gray-500 mt-3">{finding.explanation} Confidence: {finding.confidence}.</div>
+                </summary>
+                <div className="border-t border-white/[0.06] px-4 py-4 space-y-3">
+                  <p className="text-xs leading-relaxed text-gray-400">{finding.explanation} Confidence: {finding.confidence}.</p>
+                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                    {[{
+                      label: "Complexity",
+                      value: String(finding.evidence.ast_complexity ?? "unavailable"),
+                    }, {
+                      label: "Coupling",
+                      value: `${String(finding.evidence.dependency_count ?? 0)} deps / ${String(finding.evidence.dependent_count ?? 0)} dependents`,
+                    }, {
+                      label: "Documentation",
+                      value: finding.evidence.documentation_coverage_percent == null ? "unavailable" : `${String(finding.evidence.documentation_coverage_percent)}%`,
+                    }, {
+                      label: "Security findings",
+                      value: String(finding.evidence.security_finding_count ?? 0),
+                    }].map(item => (
+                      <div key={item.label} className="rounded-lg border border-white/[0.06] px-3 py-2 text-xs text-gray-500">
+                        {item.label}<strong className="mt-1 block break-words text-gray-300">{item.value}</strong>
+                      </div>
+                    ))}
+                  </div>
+                  {contributionEntries(finding.evidence).length > 0 && (
+                    <div className="rounded-lg border border-violet-400/15 bg-violet-400/[0.04] p-3">
+                      <div className="mb-2 text-[10px] font-mono uppercase tracking-widest text-violet-300">Score breakdown</div>
+                      <div className="flex flex-wrap gap-2">
+                        {contributionEntries(finding.evidence).map(([name, value]) => (
+                          <span key={name} className="rounded border border-white/[0.08] px-2 py-1 text-xs text-gray-400">{name}: +{value}</span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
-              ))}
-            </div>
+              </details>
+            ))}
+            {!searchIsActive && filtered.length > 5 && (
+              <button type="button" onClick={() => setShowAllFiles(value => !value)} className="w-full rounded-xl border border-violet-400/20 bg-violet-400/[0.05] px-4 py-3 text-xs text-violet-300">
+                {showAllFiles ? "Show top five files" : `Show more files (${filtered.length - 5} remaining)`}
+              </button>
+            )}
           </div>
         )
-      })}
+      })()}
     </div>
   )
 }
@@ -260,7 +310,6 @@ const RESULT_TABS = [
   { id: "knowledge",     label: "Knowledge Graph" },
   { id: "security",      label: "Security" },
   { id: "metrics",       label: "Metrics" },
-  { id: "agents",        label: "Agents" },
   { id: "bugs",          label: "Bug Prediction" },
   { id: "docs",          label: "Documentation" },
   { id: "assistant",     label: "AI Insights" },
@@ -300,17 +349,7 @@ function ResultsView({ result, onReset }: {
           </button>
         </div>
       </div>
-      {import.meta.env.DEV && (
-        <div className="mb-6 rounded-xl border border-cyan-400/20 bg-cyan-400/[0.04] px-4 py-3 text-xs text-cyan-200">
-          <div className="font-mono uppercase tracking-widest text-cyan-400">API source: CURRENT BACKEND</div>
-          <div className="mt-2 grid gap-1 text-gray-300 sm:grid-cols-4">
-            <span>Repository: {fullName}</span>
-            <span>Source files: {repository.source_files_count}</span>
-            <span>Security: {repository.security_analysis?.files_scanned ?? "unavailable"} scanned / {repository.security_analysis?.total_findings ?? "unavailable"} findings</span>
-            <span>Bug Risk: {repository.bug_risk_analysis?.files_analyzed ?? "unavailable"} analyzed</span>
-          </div>
-        </div>
-      )}
+      <AnalysisCoveragePanel analysis={repository} />
 
       {/* Tabs */}
       <div className="flex gap-1 p-1 bg-white/[0.03] rounded-xl border border-white/[0.06] mb-6 overflow-x-auto">
@@ -367,10 +406,7 @@ function ResultsView({ result, onReset }: {
                   ].map(s => (
                     <div key={s.label} className="flex items-center gap-3 glass rounded-xl px-4 py-3">
                       <span className="text-xs text-gray-400 w-36 shrink-0">{s.label}</span>
-                      <div className="flex-1 h-1.5 bg-white/10 rounded-full">
-                        <div className="h-full rounded-full" style={{ backgroundColor: s.color, width: `${Math.min(Number(s.value) * 4, 100)}%` }} />
-                      </div>
-                      <span className="font-mono text-sm font-bold w-12 text-right" style={{ color: s.color }}>{s.value.toLocaleString()}</span>
+                      <span className="ml-auto font-mono text-sm font-bold" style={{ color: s.color }}>{s.value.toLocaleString()}</span>
                     </div>
                   ))}
                 </div>
@@ -379,7 +415,7 @@ function ResultsView({ result, onReset }: {
                 <div className="mt-4 rounded-xl p-4 bg-[#0e0e1a] border border-yellow-500/15">
                   <div className="flex items-center gap-2 mb-2">
                     <AlertTriangle size={14} className="text-yellow-400" />
-                    <span className="text-xs font-semibold text-yellow-400">Top Risk</span>
+                    <span className="text-xs font-semibold text-yellow-400">Repository Context</span>
                   </div>
                   <div className="text-sm text-white font-medium">{repository.description ?? fullName}</div>
                   <div className="text-xs text-gray-500 mt-0.5">Default branch: {repository.default_branch} · Primary language: {primaryLanguage}</div>
@@ -394,13 +430,12 @@ function ResultsView({ result, onReset }: {
                 <span>Components: <strong className="text-gray-300">{repository.architecture_analysis?.components?.length ?? 0}</strong></span>
                 <span>Relationships: <strong className="text-gray-300">{repository.architecture_analysis?.relationships?.length ?? 0}</strong></span>
               </div>
-              <ArchitectureGraph analysis={repository.architecture_analysis} />
+              <ArchitectureGraph analysis={repository.architecture_analysis} repository={repository} />
             </div>
           )}
-          {tab === "knowledge"    && <KnowledgeGraph graph={repository.entity_graph} />}
-          {tab === "security"     && <SecurityPanel analysis={repository.security_analysis} />}
+          {tab === "knowledge"    && <KnowledgeGraph graph={repository.entity_graph} repository={repository} />}
+          {tab === "security"     && <SecurityPanel analysis={repository.security_analysis} coverage={repository.coverage} analysisId={repository.analysis_id} />}
           {tab === "metrics"      && <MetricsPanel metrics={repository.metrics} />}
-          {tab === "agents"       && <div className="glass rounded-2xl p-6"><AgentsTab repository={repository} /></div>}
           {tab === "bugs"         && <div className="glass rounded-2xl p-6"><BugPredictionTab bugRisk={repository.bug_risk_analysis} /></div>}
           {tab === "docs"         && <div className="glass rounded-2xl p-6"><DocumentationPanel analysis={repository.documentation_analysis} /></div>}
           {tab === "assistant"    && <div className="glass rounded-2xl p-6"><AIInsights repository={repository} /></div>}
@@ -411,16 +446,48 @@ function ResultsView({ result, onReset }: {
 }
 
 // ─── Repository Analyzer (main export) ───────────────────────────────────────
-export default function RepositoryAnalyzer({ initialUrl, initialTransferId }: { initialUrl?: string; initialTransferId?: string | null }) {
-  const { state, phases, currentPhase, phaseProgress, result, error, repoUrl, setRepoUrl, startAnalysis, loadTransferredAnalysis, reset } = useAnalysis()
+export default function RepositoryAnalyzer({
+  initialAnalysisRequest,
+  onInitialAnalysisRequestConsumed,
+  initialTransferId,
+}: {
+  initialAnalysisRequest?: InitialAnalysisRequest | null
+  onInitialAnalysisRequestConsumed?: (id: string) => void
+  initialTransferId?: string | null
+}) {
+  const transferCanStart = initialTransferId !== undefined
+  const { state, phases, currentPhase, phaseProgress, result, error, persistenceWarning, repoUrl, setRepoUrl, startAnalysis, loadTransferredAnalysis, reset } = useAnalysis(
+    initialAnalysisRequest,
+    initialTransferId !== undefined,
+    transferCanStart,
+  )
+  const startedInitialRequest = useRef<string | null>(null)
 
-  // Pre-fill URL from hero if provided
-  useEffect(() => { if (initialUrl) setRepoUrl(initialUrl) }, [initialUrl, setRepoUrl])
   useEffect(() => {
-    if (initialTransferId !== undefined) void loadTransferredAnalysis(initialTransferId ?? "")
+    const request = initialAnalysisRequest
+    if (!request || startedInitialRequest.current === request.id) return
+    startedInitialRequest.current = request.id
+    void startAnalysis(request.repositoryUrl)
+    onInitialAnalysisRequestConsumed?.(request.id)
+  }, [initialAnalysisRequest?.id, initialAnalysisRequest?.repositoryUrl, startAnalysis, onInitialAnalysisRequestConsumed])
+  useEffect(() => {
+    if (initialTransferId !== undefined) {
+      void loadTransferredAnalysis(initialTransferId ?? "")
+    }
   }, [initialTransferId, loadTransferredAnalysis])
 
+  const submitAnalysis = (requestedUrl = repoUrl) => {
+    if (initialTransferId !== undefined) {
+      void loadTransferredAnalysis(initialTransferId ?? "")
+    } else {
+      void startAnalysis(requestedUrl)
+    }
+  }
+
   return (
+    <>
+      {state === "running" && <AnalysisProgress repoUrl={repoUrl} />}
+      {state !== "running" && (
     <section id="product" className="py-16 relative min-h-screen">
       <div className="absolute inset-0 pointer-events-none"
         style={{ background: "radial-gradient(ellipse at 50% 0%, rgba(124,58,237,0.06) 0%, transparent 55%)" }} />
@@ -434,12 +501,17 @@ export default function RepositoryAnalyzer({ initialUrl, initialTransferId }: { 
               Analyze Any Repository.
             </h2>
             <p className="mt-3 text-gray-500 text-sm max-w-lg mx-auto">
-              Enter a public GitHub repository URL. RepoMind's 9 AI agents will recover architecture, map dependencies, and build a complete intelligence model.
+              Enter a public GitHub repository URL. RepoMind will use the configured backend to recover architecture, dependencies and static analysis evidence.
             </p>
           </div>
         )}
 
         {/* State machine */}
+        {state === "restoring" && (
+          <div className="max-w-3xl mx-auto mb-6 rounded-xl border border-white/[0.08] bg-[#12121f] p-5 text-center text-sm text-gray-400" role="status" aria-live="polite">
+            Restoring the saved repository analysis…
+          </div>
+        )}
         <AnimatePresence mode="wait">
           {(state === "idle" || state === "error") && (
             <motion.div key="idle" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }}>
@@ -455,9 +527,23 @@ export default function RepositoryAnalyzer({ initialUrl, initialTransferId }: { 
                       Retry loading result
                     </button>
                   )}
+                  {initialTransferId === undefined && (
+                    <button
+                      type="button"
+                      onClick={() => submitAnalysis()}
+                      className="rounded-lg border border-red-400/20 px-3 py-1.5 text-xs text-red-200 hover:bg-red-400/10"
+                    >
+                      Retry analysis
+                    </button>
+                  )}
                 </div>
               )}
-              <AnalysisInput repoUrl={repoUrl} setRepoUrl={setRepoUrl} onStart={startAnalysis} />
+              <AnalysisInput
+                repoUrl={repoUrl}
+                setRepoUrl={setRepoUrl}
+                onStart={submitAnalysis}
+                submitLabel={initialTransferId !== undefined ? "Load Transferred Analysis" : "Analyze Repository"}
+              />
               {/* How it looks hint */}
               <div className="mt-10 text-center">
                 <div className="inline-flex items-center gap-2 text-xs text-gray-600 font-mono">
@@ -469,17 +555,11 @@ export default function RepositoryAnalyzer({ initialUrl, initialTransferId }: { 
             </motion.div>
           )}
 
-          {state === "running" && (
-            <motion.div key="running" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }}>
-              <AnalysisProgress currentPhase={currentPhase} phaseProgress={phaseProgress} repoUrl={repoUrl} />
-            </motion.div>
-          )}
-
           {state === "loading-transfer" && (
-            <motion.div key="loading-transfer" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }}>
-              <div className="glass mx-auto flex max-w-xl items-center gap-4 rounded-2xl p-6" role="status" aria-live="polite">
-                <Loader2 size={20} className="animate-spin text-violet-400" />
-                <div>
+            <motion.div key="loading-transfer" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-[80] flex items-center justify-center px-6" style={{ background: "#0d0d18" }} role="status" aria-live="polite">
+              <div className="glass flex max-w-xl items-center gap-4 rounded-2xl p-6">
+                <Loader2 size={22} className="animate-spin text-violet-400" />
+                <div className="text-left">
                   <div className="text-sm font-semibold text-white">Loading transferred analysis</div>
                   <div className="mt-1 text-xs text-gray-500">Retrieving the completed repository results. Analysis will not run again.</div>
                 </div>
@@ -489,11 +569,18 @@ export default function RepositoryAnalyzer({ initialUrl, initialTransferId }: { 
 
           {state === "complete" && result && (
             <motion.div key="complete" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+              {persistenceWarning && (
+                <div className="mb-5 rounded-xl border border-amber-500/20 bg-amber-500/5 px-4 py-3 text-sm text-amber-200" role="status">
+                  {persistenceWarning}
+                </div>
+              )}
               <ResultsView result={result} onReset={reset} />
             </motion.div>
           )}
         </AnimatePresence>
       </div>
     </section>
+      )}
+    </>
   )
 }

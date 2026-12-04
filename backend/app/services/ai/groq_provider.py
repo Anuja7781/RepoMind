@@ -41,11 +41,10 @@ class GroqProvider(AIProvider):
         try:
             content = chat_message_content(payload["choices"][0]["message"])
             logger.warning(
-                "Groq response http_status=%s model=%s response_content_length=%s response_content_preview=%s",
+                "Groq response http_status=%s model=%s response_content_length=%s",
                 response.status_code,
                 self.metadata.model,
                 len(content) if isinstance(content, str) else len(json.dumps(content, separators=(",", ":"))),
-                content[:1000] if isinstance(content, str) else str(content)[:1000],
             )
             result = parse_ai_analysis(
                 content,

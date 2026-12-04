@@ -22,6 +22,7 @@ class AnalysisTransferStore:
         self._clock = clock
         self._lock = threading.Lock()
         self._entries: dict[str, tuple[float, RepositoryAnalysis]] = {}
+        self._snapshots: dict[str, tuple[float, RepositoryAnalysis]] = {}
 
     @staticmethod
     def _key(result_id: str) -> str:
@@ -34,6 +35,13 @@ class AnalysisTransferStore:
         ]
         for key in expired_keys:
             del self._entries[key]
+        expired_snapshot_ids = [
+            analysis_id
+            for analysis_id, (expires_at, _) in self._snapshots.items()
+            if expires_at <= now
+        ]
+        for analysis_id in expired_snapshot_ids:
+            del self._snapshots[analysis_id]
 
     def store(self, analysis: RepositoryAnalysis) -> tuple[str, int]:
         now = self._clock()
@@ -55,6 +63,34 @@ class AnalysisTransferStore:
         with self._lock:
             self._remove_expired(now)
             entry = self._entries.get(key)
+            return entry[1] if entry else None
+
+    def store_snapshot(self, analysis: RepositoryAnalysis) -> None:
+        analysis_id = analysis.analysis_id
+        if not analysis_id:
+            raise ValueError("A repository analysis ID is required to store its snapshot.")
+
+        now = self._clock()
+        with self._lock:
+            self._remove_expired(now)
+            if self.max_entries <= 0:
+                raise AnalysisTransferStoreFullError
+            if analysis_id not in self._snapshots and len(self._snapshots) >= self.max_entries:
+                oldest_id = min(
+                    self._snapshots,
+                    key=lambda key: self._snapshots[key][0],
+                )
+                del self._snapshots[oldest_id]
+            self._snapshots[analysis_id] = (
+                now + self.ttl_seconds,
+                analysis,
+            )
+
+    def retrieve_snapshot(self, analysis_id: str) -> RepositoryAnalysis | None:
+        now = self._clock()
+        with self._lock:
+            self._remove_expired(now)
+            entry = self._snapshots.get(analysis_id)
             return entry[1] if entry else None
 
     def cleanup_expired(self) -> None:

@@ -1,20 +1,25 @@
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import Nav from "@/components/sections/Nav"
 import Hero from "@/components/sections/Hero"
 import RepositoryAnalyzer from "@/components/RepositoryAnalyzer"
 import Features from "@/components/sections/Features"
 import HowItWorks from "@/components/sections/HowItWorks"
-import AgenticAI from "@/components/sections/AgenticAI"
 import UseCases from "@/components/sections/UseCases"
 import Research from "@/components/sections/Research"
 import FinalCTA from "@/components/sections/FinalCTA"
 import Footer from "@/components/sections/Footer"
 import ImpactAnalysis from "@/components/features/ImpactAnalysis"
 import ArchitectureDrift from "@/components/features/ArchitectureDrift"
-import RepositoryDiscovery from "@/components/features/RepositoryDiscovery"
-import { GitBranch, Zap, GitMerge, Search, Home } from "lucide-react"
+import { GitBranch, Zap, GitMerge, Home } from "lucide-react"
+import {
+  getActiveAnalysisReference,
+  getActiveStoredAnalysis,
+  notifyAnalysisContextChanged,
+  restoreActiveAnalysis,
+} from "@/services/analysisSession"
+import type { InitialAnalysisRequest } from "@/hooks/useAnalysis"
 
-type Page = "home" | "analyze" | "impact" | "drift" | "discover"
+type Page = "home" | "analyze" | "impact" | "drift"
 
 // ─── Problem section ──────────────────────────────────────────────────────────
 function Problem() {
@@ -79,9 +84,8 @@ function ArchSection() {
     { title: "User Layer",         items: ["GitHub","Chrome Extension"],                                                                                color: "#818cf8", icon: "⬡" },
     { title: "Backend Layer",      items: ["FastAPI Backend","REST API"],                                                                               color: "#7c3aed", icon: "◈" },
     { title: "Intelligence Layer", items: ["AST Parser","Dependency Analyzer","Metrics Extractor","Security Analyzer","Bug Prediction","Doc Generator"], color: "#06b6d4", icon: "⬟" },
-    { title: "Agent Layer",        items: ["AI Orchestrator","9 Specialized Agents"],                                                                   color: "#0ea5e9", icon: "◻" },
-    { title: "Knowledge Layer",    items: ["Knowledge Graph","Vector Database","Repository Embeddings"],                                                color: "#34d399", icon: "⬡" },
-    { title: "AI Layer",           items: ["RAG Engine","LLM Inference"],                                                                               color: "#a78bfa", icon: "◈" },
+    { title: "AI Layer",           items: ["Optional AI Reasoning","Provider Status"],                                                               color: "#a78bfa", icon: "◈" },
+    { title: "Knowledge Layer",    items: ["Knowledge Graph","Entity Relationships"],                                                               color: "#34d399", icon: "⬡" },
     { title: "Insight Layer",      items: ["Dashboard","Reports","Graphs","AI Chat"],                                                                   color: "#f472b6", icon: "⬟" },
   ]
   return (
@@ -133,29 +137,28 @@ function ArchSection() {
 
 // ─── Feature launcher cards ────────────────────────────────────────────────────
 const FEATURE_PAGES: { key: Page; label: string; icon: React.ReactNode; desc: string; color: string }[] = [
-  { key: "analyze",  label: "Repository Analyzer",     icon: <GitBranch size={15} />,  desc: "Analyze any GitHub repo with AI agents and knowledge graph", color: "#818cf8" },
+  { key: "analyze",  label: "Repository Analyzer",     icon: <GitBranch size={15} />,  desc: "Analyze a GitHub repository using source, graph and static-analysis evidence", color: "#818cf8" },
   { key: "impact",   label: "Change Impact Analysis",  icon: <Zap size={15} />,        desc: "Predict the blast radius of any code change before it happens", color: "#06b6d4" },
   { key: "drift",    label: "Architecture Drift",      icon: <GitMerge size={15} />,   desc: "Compare documented architecture vs. actual implementation", color: "#fbbf24" },
-  { key: "discover", label: "Repository Discovery",    icon: <Search size={15} />,     desc: "Find and rank repositories that best match your project topic", color: "#34d399" },
 ]
 
-function FeatureLauncher({ onNavigate }: { onNavigate: (p: Page) => void }) {
+function FeatureLauncher({ onNavigate, repositorySelected }: { onNavigate: (p: Page) => void; repositorySelected: boolean }) {
   return (
     <section className="py-24 relative" style={{ background: "#0d0d18" }}>
       <div className="absolute inset-0 pointer-events-none"
         style={{ background: "radial-gradient(ellipse at 50% 0%, rgba(91,80,240,0.06) 0%, transparent 60%)" }} />
       <div className="max-w-7xl mx-auto px-6 relative z-10">
         <div className="text-center mb-12">
-          <div className="section-label mb-4">Interactive Demo</div>
+          <div className="section-label mb-4">Implemented Tools</div>
           <h2 className="font-black text-white mb-3" style={{ fontSize: "clamp(1.8rem,4vw,3rem)" }}>
             Try <span className="text-gradient">RepoMind AI</span> Live
           </h2>
           <p className="text-gray-500 max-w-lg mx-auto text-sm leading-relaxed">
-            All four tools run on realistic mock data — no API key required. Built for demo and professor review.
+            Repository analysis, architecture drift and impact analysis use protected backend results.
           </p>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {FEATURE_PAGES.map(p => (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {FEATURE_PAGES.filter(p => p.key === "analyze" || repositorySelected).map(p => (
             <button key={p.key} onClick={() => onNavigate(p.key)}
               className="card-hover rounded-xl p-5 text-left group relative overflow-hidden">
               <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-300"
@@ -177,8 +180,19 @@ function FeatureLauncher({ onNavigate }: { onNavigate: (p: Page) => void }) {
   )
 }
 
+function RepositoryContextRequired() {
+  return (
+    <div className="max-w-5xl mx-auto px-6 py-16">
+      <div className="rounded-xl border border-white/[0.08] bg-[#12121f] p-8 text-center">
+        <div className="text-sm font-semibold text-white">Repository analysis required</div>
+        <p className="mt-2 text-xs text-gray-500">Run an analysis before opening repository-specific results.</p>
+      </div>
+    </div>
+  )
+}
+
 // ─── Feature nav bar ──────────────────────────────────────────────────────────
-function FeatureNav({ current, onChange }: { current: Page; onChange: (p: Page) => void }) {
+function FeatureNav({ current, onChange, repositorySelected }: { current: Page; onChange: (p: Page) => void; repositorySelected: boolean }) {
   return (
     <div className="sticky top-0 z-30" style={{ background: "rgba(10,10,15,0.96)", borderBottom: "1px solid #1e1e35", backdropFilter: "blur(16px)" }}>
       <div className="max-w-7xl mx-auto px-4 flex items-center gap-0.5 overflow-x-auto py-0" style={{ scrollbarWidth: "none" }}>
@@ -201,6 +215,9 @@ function FeatureNav({ current, onChange }: { current: Page; onChange: (p: Page) 
 
 // ─── App ──────────────────────────────────────────────────────────────────────
 export default function App() {
+  const [repositorySelected, setRepositorySelected] = useState(
+    () => getActiveAnalysisReference() !== null || getActiveStoredAnalysis() !== null,
+  )
   const [transferRequest] = useState(() => {
     const params = new URLSearchParams(window.location.search)
     return {
@@ -209,7 +226,7 @@ export default function App() {
     }
   })
   const [page, setPage] = useState<Page>(() => transferRequest.requested ? "analyze" : "home")
-  const [initialUrl, setInitialUrl] = useState("")
+  const [initialAnalysisRequest, setInitialAnalysisRequest] = useState<InitialAnalysisRequest | null>(null)
 
   useEffect(() => {
     if (!transferRequest.requested) return
@@ -218,19 +235,79 @@ export default function App() {
     window.history.replaceState(window.history.state, "", `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`)
   }, [transferRequest])
 
+  useEffect(() => {
+    const syncContext = (event?: Event) => {
+      const requestedId = (event as CustomEvent<{ analysisId?: string | null }> | undefined)?.detail?.analysisId
+      if (requestedId === null) {
+        setRepositorySelected(false)
+        return
+      }
+      if (requestedId) {
+        const reference = getActiveAnalysisReference()
+        const active = getActiveStoredAnalysis()
+        setRepositorySelected(
+          reference
+            ? reference.analysis_id === requestedId
+            : !active || active.analysis_id === requestedId,
+        )
+        return
+      }
+      const active = getActiveStoredAnalysis()
+      setRepositorySelected(getActiveAnalysisReference() !== null || active !== null)
+    }
+    window.addEventListener("repomind-analysis-context-changed", syncContext)
+    syncContext()
+    return () => window.removeEventListener("repomind-analysis-context-changed", syncContext)
+  }, [])
+
+  useEffect(() => {
+    if (transferRequest.requested || getActiveStoredAnalysis()) return
+    let active = true
+    void restoreActiveAnalysis()
+      .then(repository => {
+        if (active) setRepositorySelected(repository !== null)
+      })
+      .catch(() => {
+        if (active) setRepositorySelected(getActiveAnalysisReference() !== null)
+      })
+    return () => {
+      active = false
+    }
+  }, [transferRequest.requested])
+
   const goAnalyze = (url?: string) => {
-    if (url) setInitialUrl(url)
+    if (url) {
+      const id = crypto.randomUUID()
+      setInitialAnalysisRequest({ id, repositoryUrl: url })
+      setRepositorySelected(false)
+      notifyAnalysisContextChanged(null)
+    }
     setPage("analyze")
   }
+  const consumeInitialAnalysisRequest = useCallback((id: string) => {
+    setInitialAnalysisRequest(current => current?.id === id ? null : current)
+  }, [])
 
   if (page !== "home") {
     return (
       <div className="min-h-screen overflow-x-hidden" style={{ background: "#0d0d18", color: "#e2e8f0" }}>
-        <FeatureNav current={page} onChange={setPage} />
-        {page === "analyze"  && <RepositoryAnalyzer initialUrl={initialUrl} initialTransferId={transferRequest.requested ? transferRequest.resultId : undefined} />}
-        {page === "impact"   && <ImpactAnalysis />}
-        {page === "drift"    && <ArchitectureDrift />}
-        {page === "discover" && <RepositoryDiscovery />}
+        <FeatureNav
+          current={page}
+          onChange={nextPage => {
+            if (nextPage === "analyze") setInitialAnalysisRequest(null)
+            setPage(nextPage)
+          }}
+          repositorySelected={repositorySelected}
+        />
+        {page === "analyze" && (
+          <RepositoryAnalyzer
+            initialAnalysisRequest={initialAnalysisRequest}
+            onInitialAnalysisRequestConsumed={consumeInitialAnalysisRequest}
+            initialTransferId={transferRequest.requested ? transferRequest.resultId : undefined}
+          />
+        )}
+        {page === "impact"   && (repositorySelected ? <ImpactAnalysis /> : <RepositoryContextRequired />)}
+        {page === "drift"    && (repositorySelected ? <ArchitectureDrift /> : <RepositoryContextRequired />)}
       </div>
     )
   }
@@ -240,10 +317,9 @@ export default function App() {
       <Nav onAnalyze={goAnalyze} />
       <Hero onAnalyze={goAnalyze} />
       <Problem />
-      <FeatureLauncher onNavigate={setPage} />
+      <FeatureLauncher onNavigate={setPage} repositorySelected={repositorySelected} />
       <Features />
       <HowItWorks />
-      <AgenticAI />
       <ArchSection />
       <UseCases />
       <Research />

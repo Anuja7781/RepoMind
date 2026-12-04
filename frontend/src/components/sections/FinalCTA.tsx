@@ -26,7 +26,7 @@ export default function FinalCTA({ onAnalyze }: { onAnalyze?: (url?: string) => 
             Understand Any Repository.<br /><span className="text-gradient">In Minutes.</span>
           </h2>
           <p className="text-gray-500 text-sm mb-10 max-w-lg mx-auto leading-relaxed">
-            Paste any public GitHub repository URL below. RepoMind's agentic AI will recover architecture, map dependencies, and build a complete intelligence model.
+            Paste a public GitHub repository URL below. RepoMind will return the analysis coverage and deterministic findings available for that repository.
           </p>
 
           {/* URL input — mirrors hero */}

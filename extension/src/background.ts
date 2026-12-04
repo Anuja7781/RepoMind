@@ -1,5 +1,9 @@
 import { getRepositoryUrlFromPage } from "./shared/repository"
 
+void chrome.storage.session
+  .remove("repomind.analysisAccessKey")
+  .catch((error: unknown) => console.error("Could not remove the legacy analysis credential.", error))
+
 interface GitHubPageContextMessage {
   type: "GITHUB_PAGE_CONTEXT"
 }

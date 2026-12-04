@@ -18,6 +18,18 @@ def get_github_token() -> str:
     return token.strip()
 
 
+def get_analysis_access_key() -> str:
+    env_path = Path(__file__).resolve().parents[2] / ".env"
+    load_dotenv(env_path)
+
+    access_key = os.getenv("REPOMIND_ANALYSIS_ACCESS_KEY", "").strip()
+    if len(access_key) < 32:
+        raise ConfigurationError(
+            "REPOMIND_ANALYSIS_ACCESS_KEY must contain at least 32 characters"
+        )
+    return access_key
+
+
 def get_ai_configuration_diagnostics() -> dict[str, str]:
     env_path = Path(__file__).resolve().parents[2] / ".env"
     load_dotenv(env_path)

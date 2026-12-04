@@ -141,7 +141,6 @@ function HeroInput({ onSubmit }: { onSubmit: (url: string) => void }) {
 
   const submit = () => {
     if (url.trim()) onSubmit(url.trim())
-    else onSubmit("https://github.com/vercel/next.js")
   }
 
   const PRESETS = ["vercel/next.js", "facebook/react", "microsoft/vscode"]
@@ -164,7 +163,7 @@ function HeroInput({ onSubmit }: { onSubmit: (url: string) => void }) {
       <div className="flex items-center gap-2 mt-3 flex-wrap">
         <span className="text-xs font-mono" style={{ color: "#2a2a45" }}>Try:</span>
         {PRESETS.map(p => (
-          <button key={p} onClick={() => { setUrl(`https://github.com/${p}`); setTimeout(submit, 0) }}
+          <button key={p} onClick={() => { const presetUrl = `https://github.com/${p}`; setUrl(presetUrl); onSubmit(presetUrl) }}
             className="text-xs font-mono px-2.5 py-1 rounded-full transition-all"
             style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.06)", color: "#64748b" }}
             onMouseEnter={e => { (e.target as HTMLElement).style.color = "#a5b4fc"; (e.target as HTMLElement).style.borderColor = "rgba(91,80,240,0.3)" }}
@@ -203,7 +202,7 @@ export default function Hero({ onAnalyze }: { onAnalyze?: (url?: string) => void
           <motion.div variants={containerVariants} initial="hidden" animate="visible" className="flex flex-col gap-7">
             <motion.div variants={childVariants}>
               <span className="tag-chip inline-flex items-center gap-1.5">
-                <span style={{ color: "#818cf8" }}>✦</span> Agentic Repository Intelligence
+                <span style={{ color: "#818cf8" }}>✦</span> Evidence-Based Repository Intelligence
               </span>
             </motion.div>
 
@@ -229,8 +228,8 @@ export default function Hero({ onAnalyze }: { onAnalyze?: (url?: string) => void
                 {[
                   { label: "AST Parsing",      color: "#818cf8" },
                   { label: "Knowledge Graph",   color: "#06b6d4" },
-                  { label: "Multi-Agent AI",    color: "#a78bfa" },
-                  { label: "RAG",               color: "#34d399" },
+                  { label: "Static Security",   color: "#a78bfa" },
+                  { label: "Bug Risk",          color: "#34d399" },
                   { label: "Architecture",      color: "#5b50f0" },
                 ].map(t => (
                   <span key={t.label} className="font-mono text-xs px-2.5 py-1 rounded-md flex items-center gap-1.5"
@@ -267,10 +266,10 @@ export default function Hero({ onAnalyze }: { onAnalyze?: (url?: string) => void
           className="mt-16 pt-8 grid grid-cols-2 sm:grid-cols-4 gap-px overflow-hidden rounded-xl"
           style={{ border: "1px solid #1e1e35", background: "#1e1e35" }}>
           {[
-            { n: "9",    label: "AI Agents",           sub: "Specialized" },
-            { n: "15",   label: "Intelligence Modules", sub: "Integrated"  },
-            { n: "2.4k", label: "Files Analyzed",       sub: "Per session"  },
-            { n: "~10s", label: "Analysis Time",        sub: "Demo mode"   },
+            { n: "GitHub", label: "Source Retrieval", sub: "API-based" },
+            { n: "AST", label: "Static Analysis", sub: "Python where supported" },
+            { n: "Graphs", label: "Relationships", sub: "Evidence-backed" },
+            { n: "AI", label: "Optional Reasoning", sub: "Provider-specific" },
           ].map(s => (
             <div key={s.label} className="px-6 py-5" style={{ background: "#0d0d18" }}>
               <div className="font-black font-mono text-xl" style={{ color: "#818cf8" }}>{s.n}</div>

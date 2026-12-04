@@ -3,16 +3,15 @@ import { useScrollReveal } from "@/hooks/useScrollReveal"
 import { BookOpen, ChevronRight } from "lucide-react"
 
 const techs = [
-  { label: "Agentic AI",           color: "#8b5cf6" },
-  { label: "LLMs",                 color: "#a78bfa" },
-  { label: "RAG",                  color: "#06b6d4" },
+  { label: "Optional AI Reasoning",color: "#8b5cf6" },
+  { label: "LLM Providers",        color: "#a78bfa" },
   { label: "AST Parsing",          color: "#0ea5e9" },
   { label: "Static Analysis",      color: "#34d399" },
   { label: "Knowledge Graphs",     color: "#fbbf24" },
-  { label: "Vector Search",        color: "#fb923c" },
+  { label: "Architecture Drift",  color: "#fb923c" },
   { label: "GitHub API",           color: "#f472b6" },
-  { label: "Multi-Agent Systems",  color: "#c4b5fd" },
-  { label: "Code Embeddings",      color: "#67e8f9" },
+  { label: "Impact Analysis",      color: "#c4b5fd" },
+  { label: "Dependency Graphs",    color: "#67e8f9" },
 ]
 
 export default function Research() {
@@ -26,7 +25,7 @@ export default function Research() {
         >
           <div className="section-label mb-4">Research & Innovation</div>
           <h2 className="font-black text-white" style={{ fontSize: "clamp(1.8rem,4vw,3rem)" }}>
-            Where Software Engineering<br /><span className="text-gradient">Meets Agentic AI</span>
+            Where Software Engineering<br /><span className="text-gradient">Meets Evidence-Based Analysis</span>
           </h2>
         </motion.div>
 
@@ -56,7 +55,7 @@ export default function Research() {
               <div>
                 <h3 className="font-semibold text-white mb-3">Built on Research. Designed for Developers.</h3>
                 <p className="text-gray-400 text-sm leading-relaxed mb-5">
-                  Recent research has explored repository-level agents, architecture recovery, code intelligence, retrieval-augmented generation, and agentic software engineering. RepoMind brings these ideas together into a unified repository intelligence workflow — bridging academic research with practical developer tooling.
+                  RepoMind combines repository retrieval, AST and dependency analysis, static security and bug-risk heuristics, architecture recovery, and optional provider-based interpretation. Results are evidence-bound and distinguish deterministic findings from AI-generated summaries.
                 </p>
                 <button className="btn-secondary text-sm text-gray-300 px-4 py-2 rounded-lg flex items-center gap-2">
                   Explore Research <ChevronRight size={14} />

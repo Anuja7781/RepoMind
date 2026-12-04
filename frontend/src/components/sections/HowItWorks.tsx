@@ -6,7 +6,7 @@ const steps = [
   { n: "02", title: "Scan",           desc: "Repository structure and source files are collected and indexed.", color: "#7c3aed" },
   { n: "03", title: "Understand",     desc: "AST parsing, static analysis, and dependency analysis extract structured information.", color: "#6d28d9" },
   { n: "04", title: "Build Knowledge",desc: "Repository entities and relationships are represented using knowledge graphs and embeddings.", color: "#06b6d4" },
-  { n: "05", title: "Reason",         desc: "Specialized AI agents analyze different aspects of the repository in parallel.", color: "#0891b2" },
+  { n: "05", title: "Reason",         desc: "Optional configured AI providers summarize evidence produced by deterministic analyzers.", color: "#0891b2" },
   { n: "06", title: "Assist",         desc: "Insights are presented through the dashboard and AI repository assistant.", color: "#0e7490" },
 ]
 
