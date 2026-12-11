@@ -20,11 +20,16 @@ from app.services.architecture_drift_store import (
     ArchitectureBaselineNotFoundError,
     ArchitectureDriftStore,
 )
+from app.services.auth import get_authenticated_user, require_csrf
 
 
 router = APIRouter(
     prefix="/impact",
-    dependencies=[Depends(require_analysis_access)],
+    dependencies=[
+        Depends(require_analysis_access),
+        Depends(get_authenticated_user),
+        Depends(require_csrf),
+    ],
 )
 
 

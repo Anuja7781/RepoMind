@@ -1,4 +1,5 @@
 import { getAnalysisAuthorizationHeader } from "./analysisAccess"
+import { getCsrfHeader } from "./userApi"
 import type { ArchitectureAnalysis, RepositoryAnalysis } from "./analysisApi"
 
 export interface ArchitectureDriftRule {
@@ -113,6 +114,7 @@ async function request<T>(path: string, body: unknown, signal?: AbortSignal): Pr
     headers: {
       "Content-Type": "application/json",
       Authorization: getAnalysisAuthorizationHeader(),
+      ...getCsrfHeader(),
     },
     body: JSON.stringify(body),
     signal,

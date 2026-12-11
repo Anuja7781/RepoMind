@@ -219,6 +219,27 @@ class SecurityFinding(BaseModel):
     owasp: str | None = None
     detection_method: str = "heuristic"
     false_positive_cases: list[str] = Field(default_factory=list)
+    rule_name: str | None = None
+    rule_description: str | None = None
+    rule_version: str | None = None
+    asvs: str | None = None
+    cwe_description: str | None = None
+    owasp_name: str | None = None
+    status_label: str = "potential"
+    untrusted_source: str | None = None
+    vulnerable_sink: str | None = None
+    vulnerability_path: list[str] = Field(default_factory=list)
+    severity_rationale: str | None = None
+    confidence_score: int = Field(default=50, ge=0, le=100)
+    confidence_rationale: str | None = None
+    repo_risk_score: float = Field(default=0.0, ge=0, le=10)
+    repo_risk_factors: dict[str, float] = Field(default_factory=dict)
+    corrected_code: str | None = None
+    references: list[str] = Field(default_factory=list)
+    cvss: dict[str, object] | None = None
+    advisory: dict[str, object] | None = None
+    fingerprint: str | None = None
+    finding_group_id: str | None = None
 
 
 class SecurityAnalysis(BaseModel):
@@ -238,6 +259,17 @@ class SecurityAnalysis(BaseModel):
     files_skipped: int = 0
     skipped_reasons: dict[str, int] = Field(default_factory=dict)
     limitations: list[str] = Field(default_factory=list)
+    rule_catalog_version: str = "repomind-security-rules-2025.1"
+    security_risk_score: float | None = Field(default=None, ge=0, le=10)
+    security_risk_formula: str = (
+        "Repository posture = 10 - (severity-weighted evidence * reachability "
+        "* confidence), normalized to a 0-10 scale"
+    )
+    security_risk_factors: dict[str, float] = Field(default_factory=dict)
+    scan_duration_seconds: float | None = None
+    unique_finding_count: int = 0
+    assessment_coverage: float | None = None
+    consolidated_recommendations: list[dict[str, object]] = Field(default_factory=list)
 
 
 class MetricsAnalysis(BaseModel):
@@ -375,6 +407,7 @@ class RepositoryAnalysis(BaseModel):
     structure: list[RepositoryStructureItem] = Field(default_factory=list)
     source_files: list[SourceFile] = Field(default_factory=list)
     runtime_config_files: list[SourceFile] = Field(default_factory=list)
+    database_artifact_files: list[SourceFile] = Field(default_factory=list, exclude=True)
     ast_analysis: list[ASTAnalysis] = Field(default_factory=list)
     dependency_analysis: list[DependencyAnalysis] = Field(default_factory=list)
     dependency_graph: DependencyGraph = Field(default_factory=DependencyGraph)
@@ -800,3 +833,131 @@ class ImpactSimulateRequest(BaseModel):
         if self.change_type == "rename" and not self.rename_to:
             raise ValueError("rename_to is required for rename simulations.")
         return self
+
+
+class DatabaseEvidence(BaseModel):
+    evidence_type: str
+    detection_method: str
+    source_file: str
+    line_start: int | None = None
+    line_end: int | None = None
+    excerpt: str | None = None
+    declared: bool = True
+    confidence: str = "medium"
+
+
+class DatabaseNode(BaseModel):
+    id: str
+    label: str
+    node_type: str
+    technology: str
+    database_name: str | None = None
+    instance_name: str | None = None
+    schema_name: str | None = None
+    properties: dict[str, object] = Field(default_factory=dict)
+    data_type: str | None = None
+    required: bool | None = None
+    is_primary_key: bool = False
+    is_partition_key: bool = False
+    is_clustering_key: bool = False
+    is_unique: bool = False
+    evidence_status: str = "declared"
+    evidence: list[DatabaseEvidence] = Field(default_factory=list)
+
+
+class DatabaseEdge(BaseModel):
+    id: str
+    source: str
+    target: str
+    relationship_type: str
+    technology: str
+    cardinality: str | None = None
+    properties: dict[str, object] = Field(default_factory=dict)
+    evidence_status: str = "declared"
+    evidence: list[DatabaseEvidence] = Field(default_factory=list)
+
+
+class DatabaseConflict(BaseModel):
+    kind: str
+    name: str
+    description: str
+    source_files: list[str] = Field(default_factory=list)
+    confidence: str = "medium"
+
+
+class DatabaseUnresolvedReference(BaseModel):
+    kind: str
+    name: str
+    source_file: str
+    line_start: int | None = None
+    reason: str
+    confidence: str = "low"
+
+
+class DatabaseCapability(BaseModel):
+    technology: str
+    category: str
+    support_level: str
+    supported_artifacts: list[str] = Field(default_factory=list)
+    extracted: list[str] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+
+
+class DatabaseCoverage(BaseModel):
+    status: str = "completed"
+    files_discovered: int = 0
+    artifacts_analyzed: int = 0
+    artifacts_parse_failed: int = 0
+    technologies_detected: list[str] = Field(default_factory=list)
+    per_technology: dict[str, dict[str, object]] = Field(default_factory=dict)
+    languages_detected: list[str] = Field(default_factory=list)
+    detectors_applied: list[str] = Field(default_factory=list)
+    unsupported_patterns: list[str] = Field(default_factory=list)
+    unresolved_references: int = 0
+    conflicts: int = 0
+    limitations: list[str] = Field(default_factory=list)
+
+
+class DatabaseGraph(BaseModel):
+    nodes: list[DatabaseNode] = Field(default_factory=list)
+    edges: list[DatabaseEdge] = Field(default_factory=list)
+
+
+class DatabaseGraphResult(BaseModel):
+    database_graph_version: str = "database-graph-1"
+    source_analysis_id: str | None = None
+    source_commit_id: str | None = None
+    repository: str
+    branch: str
+    graph: DatabaseGraph = Field(default_factory=DatabaseGraph)
+    capabilities: list[DatabaseCapability] = Field(default_factory=list)
+    conflicts: list[DatabaseConflict] = Field(default_factory=list)
+    unresolved_references: list[DatabaseUnresolvedReference] = Field(default_factory=list)
+    coverage: DatabaseCoverage = Field(default_factory=DatabaseCoverage)
+
+
+class DatabaseGraphAnalyzeRequest(BaseModel):
+    analysis_id: str = Field(min_length=1, max_length=200)
+    repository: str = Field(min_length=3, max_length=300)
+    branch: str = Field(min_length=1, max_length=255)
+    commit_sha: str | None = Field(default=None, min_length=1, max_length=100)
+
+    @field_validator("analysis_id", "repository", "branch", "commit_sha")
+    @classmethod
+    def reject_blank_database_graph_identity(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("Database Graph identity values must not be blank.")
+        return value
+
+    @field_validator("repository")
+    @classmethod
+    def validate_database_graph_repository(cls, value: str) -> str:
+        normalized = value.strip()
+        if normalized.count("/") != 1 or any(not part for part in normalized.split("/")):
+            raise ValueError("repository must use the owner/repository format.")
+        return normalized
+
+
+class DatabaseGraphApiResponse(BaseModel):
+    database_graph_id: str
+    result: DatabaseGraphResult

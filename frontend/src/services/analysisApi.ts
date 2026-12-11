@@ -2,6 +2,7 @@ import {
   getAnalysisAuthorizationHeader,
   saveAnalysisAccessKey,
 } from "./analysisAccess"
+import { getCsrfHeader } from "./userApi"
 
 export interface AnalyzeRequest {
   repository_url: string
@@ -191,6 +192,27 @@ export interface SecurityFinding {
   owasp?: string | null
   detection_method?: string
   false_positive_cases?: string[]
+  rule_name?: string | null
+  rule_description?: string | null
+  rule_version?: string | null
+  asvs?: string | null
+  cwe_description?: string | null
+  owasp_name?: string | null
+  status_label?: "confirmed" | "potential" | "informational"
+  untrusted_source?: string | null
+  vulnerable_sink?: string | null
+  vulnerability_path?: string[]
+  severity_rationale?: string | null
+  confidence_score?: number
+  confidence_rationale?: string | null
+  repo_risk_score?: number
+  repo_risk_factors?: Record<string, number>
+  corrected_code?: string | null
+  references?: string[]
+  cvss?: Record<string, unknown> | null
+  advisory?: Record<string, unknown> | null
+  fingerprint?: string | null
+  finding_group_id?: string | null
 }
 
 export interface SecurityAnalysis {
@@ -210,6 +232,14 @@ export interface SecurityAnalysis {
   files_skipped: number
   skipped_reasons: Record<string, number>
   limitations?: string[]
+  rule_catalog_version?: string
+  security_risk_score?: number
+  security_risk_formula?: string
+  security_risk_factors?: Record<string, number>
+  scan_duration_seconds?: number | null
+  unique_finding_count?: number
+  assessment_coverage?: number | null
+  consolidated_recommendations?: Array<{ rule_id: string; title: string; recommendation: string; locations: string[]; finding_count: number }>
 }
 
 export interface MetricsAnalysis {
@@ -284,6 +314,92 @@ export interface BugRiskSummary {
   findings: BugRiskFinding[]
   methodology?: string
   formula?: string
+}
+
+export function normalizeSecurityFindingSet(
+  findings: SecurityFinding[] | null | undefined,
+): SecurityFinding[] {
+  const unique = new Map<string, SecurityFinding>()
+  for (const finding of findings || []) {
+    const ruleId = finding.rule_id || finding.rule
+    const file = (finding.file || "").replace(/\\/g, "/").toLowerCase()
+    const line = finding.line ?? 0
+    const evidence = (finding.evidence || "").replace(/\s+/g, " ").trim().toLowerCase()
+    const fingerprint = finding.fingerprint
+      || `${ruleId}|${file}|${line}|${evidence}`
+    unique.set(fingerprint, finding)
+  }
+  return [...unique.values()]
+}
+
+export function calculateSecurityPosture(
+  findings: SecurityFinding[] | null | undefined,
+  coverageFraction: number | null,
+): number | null {
+  if (coverageFraction == null) return null
+  const weights: Record<string, number> = {
+    critical: 10,
+    high: 7,
+    medium: 4,
+    low: 1,
+    informational: 0,
+  }
+  const confidence: Record<string, number> = {
+    high: 1,
+    confirmed: 1,
+    medium: 0.75,
+    low: 0.45,
+  }
+  const unique = normalizeSecurityFindingSet(findings)
+  let risk = 0
+  for (const finding of unique) {
+    risk += (weights[finding.severity] ?? 0)
+      * (confidence[finding.confidence?.toLowerCase()] ?? 0.75)
+  }
+  const coverage = Math.max(0, Math.min(1, coverageFraction))
+  return Math.round(10 * coverage * (1 / (1 + risk / 25)) * 10) / 10
+}
+
+export function getSecurityPresentation(
+  analysis: SecurityAnalysis,
+  coverage?: AnalysisCoverage | null,
+): {
+  findings: SecurityFinding[]
+  uniqueCount: number
+  coverageFraction: number | null
+  posture: number | null
+} {
+  const findings = normalizeSecurityFindingSet(analysis.findings)
+  let coverageFraction: number | null =
+    typeof analysis.assessment_coverage === "number"
+      ? Math.max(0, Math.min(1, analysis.assessment_coverage))
+      : null
+  if (coverageFraction == null && coverage) {
+    const scanned = coverage.files_security_scanned ?? analysis.files_scanned
+    const eligible = coverage.eligible_source_files
+    if (typeof scanned === "number" && typeof eligible === "number" && eligible > 0) {
+      coverageFraction = Math.max(0, Math.min(1, scanned / eligible))
+    } else if (typeof scanned === "number" && scanned > 0) {
+      coverageFraction = 1
+    }
+  }
+  let posture: number | null =
+    typeof analysis.security_risk_score === "number"
+      && analysis.security_risk_score > 0
+      ? analysis.security_risk_score
+      : null
+  if (posture == null && (findings.length > 0 || analysis.status === "completed")) {
+    posture = calculateSecurityPosture(findings, coverageFraction)
+  }
+  if (findings.length === 0 && analysis.status === "completed" && coverageFraction != null) {
+    posture = 10
+  }
+  return {
+    findings,
+    uniqueCount: findings.length,
+    coverageFraction,
+    posture,
+  }
 }
 
 export class AnalysisApiError extends Error {
@@ -385,6 +501,7 @@ export async function retrieveTransferredAnalysis(resultId: string, signal?: Abo
       headers: {
         "Content-Type": "application/json",
         Authorization: authorization,
+        ...getCsrfHeader(),
       },
       signal,
       body: JSON.stringify({ result_id: resultId }),
@@ -437,7 +554,10 @@ export async function retrieveAnalysisSnapshot(
       `/api/analysis-snapshots/${encodeURIComponent(analysisId)}`,
       {
         method: "GET",
-        headers: { Authorization: getAnalysisAuthorizationHeader() },
+        headers: {
+          Authorization: getAnalysisAuthorizationHeader(),
+          ...getCsrfHeader(),
+        },
         cache: "no-store",
         signal,
       },
@@ -484,6 +604,7 @@ export async function analyzeRepository(repositoryUrl: string, signal?: AbortSig
       headers: {
         'Content-Type': 'application/json',
         Authorization: authorization,
+        ...getCsrfHeader(),
       },
       cache: "no-store",
       body: JSON.stringify({ repository_url: requested.url } satisfies AnalyzeRequest),

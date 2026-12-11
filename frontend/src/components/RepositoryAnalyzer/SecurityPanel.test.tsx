@@ -92,9 +92,10 @@ afterEach(() => {
 async function renderPanel(
   analysis: SecurityAnalysis | null = baseAnalysis,
   analysisId = "analysis-1",
+  suppliedCoverage: AnalysisCoverage | null = coverage,
 ) {
   await act(async () => {
-    root?.render(<SecurityPanel analysis={analysis} coverage={coverage} analysisId={analysisId} />)
+    root?.render(<SecurityPanel analysis={analysis} coverage={suppliedCoverage} analysisId={analysisId} />)
   })
 }
 
@@ -102,7 +103,7 @@ describe("SecurityPanel", () => {
   it("shows the top five findings and reveals and collapses the rest", async () => {
     await renderPanel()
 
-    expect(container?.querySelectorAll("details.rounded-xl")).toHaveLength(5)
+    expect(container?.querySelectorAll("details.finding-card")).toHaveLength(5)
     expect(container?.textContent).toContain("Potential SQL injection 1")
     expect(container?.textContent).toContain("Potential SQL injection 5")
     expect(container?.textContent).not.toContain("Potential SQL injection 6")
@@ -113,7 +114,7 @@ describe("SecurityPanel", () => {
         .find(button => button.textContent?.startsWith("Show more findings"))
         ?.dispatchEvent(new MouseEvent("click", { bubbles: true }))
     })
-    expect(container?.querySelectorAll("details.rounded-xl")).toHaveLength(7)
+    expect(container?.querySelectorAll("details.finding-card")).toHaveLength(7)
     expect(container?.textContent).toContain("Potential SQL injection 7")
 
     await act(async () => {
@@ -135,7 +136,7 @@ describe("SecurityPanel", () => {
     expect(container?.textContent).toContain("Unsupported-language files skipped")
     expect(container?.textContent).toContain("Coverage is partial")
     expect(container?.textContent).toContain("Security score")
-    expect(container?.textContent).toContain("Not provided")
+    expect(container?.textContent).toContain("3.4 / 10")
   })
 
   it("uses singular grammar when one potential finding is present", async () => {
@@ -178,6 +179,30 @@ describe("SecurityPanel", () => {
     }, "repository-two-analysis")
     expect(container?.textContent).not.toContain("Potential SQL injection 1")
     expect(container?.textContent).toContain("Potential SQL injection 20")
+  })
+
+  it("calculates the saved 5 high and 26 medium finding scenario", async () => {
+    const findings31 = [
+      ...Array.from({ length: 5 }, (_, index) => finding(index + 1, "high")),
+      ...Array.from({ length: 26 }, (_, index) => finding(index + 6, "medium")),
+    ].map(item => ({ ...item, confidence: "medium" as const }))
+    await renderPanel(
+      {
+        ...baseAnalysis,
+        findings: findings31,
+        total_findings: 31,
+        unique_finding_count: 0,
+        assessment_coverage: null,
+        security_risk_score: 0,
+        high_count: 5,
+        medium_count: 26,
+      },
+      "analysis-31",
+      { ...coverage, eligible_source_files: 112, files_security_scanned: 110 },
+    )
+    expect(container?.textContent).toContain("31 unique findings")
+    expect(container?.textContent).toContain("1.9 / 10")
+    expect(container?.textContent).toContain("98% source coverage")
   })
 
   it("does not imply safety when no supported files were scanned", async () => {

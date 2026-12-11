@@ -5,6 +5,7 @@ import {
   saveAnalysisAccessKey,
 } from "./analysisAccess"
 import { getActiveStoredAnalysis } from "./analysisSession"
+import { getCsrfHeader } from "./userApi"
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -109,6 +110,7 @@ export async function downloadAnalysisReport(
     headers: {
       "Content-Type": "application/json",
       Authorization: authorization,
+      ...getCsrfHeader(),
     },
     body: JSON.stringify({
       analysis: repository,

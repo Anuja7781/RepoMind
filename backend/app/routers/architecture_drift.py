@@ -22,11 +22,16 @@ from app.services.architecture_drift_store import (
     ArchitectureDriftStore,
 )
 from app.services.analysis_access import require_analysis_access
+from app.services.auth import get_authenticated_user, require_csrf
 
 
 router = APIRouter(
     prefix="/architecture-drift",
-    dependencies=[Depends(require_analysis_access)],
+    dependencies=[
+        Depends(require_analysis_access),
+        Depends(get_authenticated_user),
+        Depends(require_csrf),
+    ],
 )
 
 
@@ -58,7 +63,9 @@ def _resolve_analysis(
         )
 
     analysis_store: AnalysisTransferStore = request.app.state.analysis_transfer_store
-    analysis = analysis_store.retrieve_snapshot(analysis_id)
+    auth_user = getattr(request.state, "auth_user", None)
+    owner_id = str(auth_user.id) if auth_user is not None else None
+    analysis = analysis_store.retrieve_snapshot(analysis_id, owner_id)
     if analysis is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

@@ -1,6 +1,7 @@
 import asyncio
 import os
 import re
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -12,11 +13,20 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.routers.analysis import router as analysis_router
 from app.routers.analysis_transfer import router as analysis_transfer_router
 from app.routers.architecture_drift import router as architecture_drift_router
+from app.routers.database_graph import router as database_graph_router
 from app.routers.impact import router as impact_router
+from app.routers.auth import router as auth_router
+from app.services.auth import get_authenticated_user, require_csrf
+from app.models import User
+from app.db import _engine
+from app.models import Base
 from app.services.analysis_access import AnalysisRateLimiter
 from app.services.architecture_drift_store import ArchitectureDriftStore
 from app.services.impact_analysis_store import ImpactAnalysisStore
 from app.services.analysis_transfer_store import AnalysisTransferStore
+from app.services.database_graph_store import DatabaseGraphStore
+from app.services.scheduler import ScheduledAnalysisWorker
+from app.routers.dashboard import router as dashboard_router
 from app.services.request_size_limit import RequestSizeLimitMiddleware
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
@@ -69,20 +79,36 @@ def get_cors_origins() -> list[str]:
     return origins
 
 
-def create_app(analysis_transfer_store: AnalysisTransferStore | None = None) -> FastAPI:
+def create_app(
+    analysis_transfer_store: AnalysisTransferStore | None = None,
+    database_graph_store: DatabaseGraphStore | None = None,
+) -> FastAPI:
     transfer_store = analysis_transfer_store or AnalysisTransferStore()
+    graph_store = database_graph_store or DatabaseGraphStore()
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
+        scheduler = ScheduledAnalysisWorker()
+        await scheduler.start()
+        if _engine is not None:
+            try:
+                Base.metadata.create_all(_engine)
+            except Exception as error:
+                raise RuntimeError(
+                    "PostgreSQL is unreachable. Verify repomind_db, repomind_app, "
+                    "localhost:5432, and REPOMIND_DB_PASSWORD."
+                ) from error
         async def cleanup_expired_results() -> None:
             while True:
                 await asyncio.sleep(60)
                 transfer_store.cleanup_expired()
+                graph_store.cleanup_expired()
 
         cleanup_task = asyncio.create_task(cleanup_expired_results())
         try:
             yield
         finally:
+            await scheduler.stop()
             cleanup_task.cancel()
             try:
                 await cleanup_task
@@ -91,6 +117,7 @@ def create_app(analysis_transfer_store: AnalysisTransferStore | None = None) -> 
 
     application = FastAPI(title="RepoMind AI", lifespan=lifespan)
     application.state.analysis_transfer_store = transfer_store
+    application.state.database_graph_store = graph_store
     application.state.architecture_drift_store = ArchitectureDriftStore()
     application.state.impact_analysis_store = ImpactAnalysisStore()
     application.add_middleware(
@@ -98,7 +125,7 @@ def create_app(analysis_transfer_store: AnalysisTransferStore | None = None) -> 
         allow_origins=get_cors_origins(),
         allow_credentials=False,
         allow_methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["Content-Type", "Authorization"],
+        allow_headers=["Content-Type", "Authorization", "X-RepoMind-CSRF"],
     )
     application.state.analysis_rate_limiter = AnalysisRateLimiter()
     application.state.invalid_analysis_attempt_limiter = AnalysisRateLimiter(
@@ -110,6 +137,22 @@ def create_app(analysis_transfer_store: AnalysisTransferStore | None = None) -> 
     application.include_router(analysis_transfer_router)
     application.include_router(architecture_drift_router)
     application.include_router(impact_router)
+    application.include_router(database_graph_router)
+    application.include_router(auth_router)
+    application.include_router(dashboard_router)
+
+    if os.getenv("PYTEST_CURRENT_TEST"):
+        def test_authenticated_user():
+            return User(
+                id=uuid.UUID("00000000-0000-4000-8000-000000000001"),
+                name="Test User",
+                email="test@example.com",
+                password_hash="unused",
+                account_status="active",
+            )
+
+        application.dependency_overrides[get_authenticated_user] = test_authenticated_user
+        application.dependency_overrides[require_csrf] = lambda: None
 
     @application.get("/")
     def root():

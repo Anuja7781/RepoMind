@@ -1,3 +1,4 @@
+import ast
 import base64
 import binascii
 import os
@@ -60,6 +61,37 @@ RUNTIME_CONFIG_FILENAMES = {
     "fly.toml",
     "render.yaml",
     "vercel.json",
+}
+DATABASE_ARTIFACT_EXTENSIONS = {
+    ".sql",
+    ".prisma",
+    ".cypher",
+    ".cql",
+    ".cassandra",
+}
+DATABASE_ARTIFACT_FILENAMES = {
+    "schema",
+    "schema.sql",
+    "database.sql",
+    "init.sql",
+    "initdb.sql",
+    "seed.sql",
+    "database.yaml",
+    "database.yml",
+    "database.json",
+}
+DATABASE_ARTIFACT_DIRECTORY_PARTS = {
+    "migrations",
+    "migration",
+    "migrate",
+    "prisma",
+    "schema",
+    "schemas",
+    "database",
+    "databases",
+    "db",
+    "seed",
+    "seeds",
 }
 EXCLUDED_SOURCE_DIRECTORIES = {
     "venv", ".venv", "env", "__pycache__", "node_modules",
@@ -173,6 +205,12 @@ class GitHubService:
                     endpoint,
                     tree_items,
                 )
+                database_artifact_files = await self._fetch_database_artifact_files(
+                    client,
+                    endpoint,
+                    tree_items,
+                    source_files,
+                )
         except RepositoryNotFoundError:
             raise
         except (RepositoryLimitError, GitHubAPIError):
@@ -215,6 +253,7 @@ class GitHubService:
             structure=structure,
             source_files=source_files,
             runtime_config_files=runtime_config_files,
+            database_artifact_files=database_artifact_files,
             ast_analysis=ast_analysis,
             dependency_analysis=dependency_analysis,
             dependency_graph=build_dependency_graph(dependency_analysis, ast_analysis),
@@ -495,6 +534,399 @@ class GitHubService:
             )
 
         return source_files
+
+    async def _fetch_database_artifact_files(
+        self,
+        client: httpx.AsyncClient,
+        endpoint: str,
+        tree_items: list[dict],
+        source_files: list[SourceFile] | None = None,
+    ) -> list[SourceFile]:
+        artifacts: list[SourceFile] = []
+        source_paths = {source.path for source in (source_files or [])}
+
+        for item in tree_items:
+            if len(artifacts) >= 250:
+                self.runtime_config_warnings.append(
+                    "Database artifact discovery stopped at 250 bounded files."
+                )
+                break
+            path = item.get("path", "")
+            if (
+                item.get("type") != "blob"
+                or self._is_excluded_source_path(path)
+                or not self._is_database_artifact_path(path)
+                or path in source_paths
+            ):
+                continue
+            if (item.get("size") or 0) > MAX_SOURCE_FILE_BYTES:
+                self.runtime_config_warnings.append(
+                    f"Database artifact '{path}' was too large to inspect."
+                )
+                continue
+
+            response = await client.get(
+                f"{endpoint}/contents/{quote(path, safe='')}"
+            )
+            if response.status_code in {403, 429}:
+                self.runtime_config_warnings.append(
+                    f"Database artifact '{path}' could not be retrieved because GitHub rate-limited the request."
+                )
+                continue
+            if response.status_code == 404:
+                self.runtime_config_warnings.append(
+                    f"Database artifact '{path}' disappeared during analysis."
+                )
+                continue
+            response.raise_for_status()
+            try:
+                payload = response.json()
+            except ValueError:
+                self.runtime_config_warnings.append(
+                    f"Database artifact '{path}' returned an invalid GitHub response."
+                )
+                continue
+            if (
+                not isinstance(payload, dict)
+                or payload.get("type") != "file"
+                or payload.get("encoding") != "base64"
+                or not isinstance(payload.get("content"), str)
+            ):
+                self.runtime_config_warnings.append(
+                    f"Database artifact '{path}' had an unsupported GitHub content format."
+                )
+                continue
+
+            encoded_content = "".join(payload["content"].split())
+            if len(encoded_content) > MAX_ENCODED_CONTENT_CHARS:
+                self.runtime_config_warnings.append(
+                    f"Database artifact '{path}' was too large to inspect."
+                )
+                continue
+            try:
+                decoded_bytes = base64.b64decode(encoded_content, validate=True)
+            except (binascii.Error, ValueError):
+                self.runtime_config_warnings.append(
+                    f"Database artifact '{path}' could not be decoded."
+                )
+                continue
+            if len(decoded_bytes) > MAX_SOURCE_FILE_BYTES:
+                self.runtime_config_warnings.append(
+                    f"Database artifact '{path}' was too large to inspect."
+                )
+                continue
+            artifacts.append(
+                SourceFile(
+                    path=path,
+                    language=self._source_language(path) or "database",
+                    content=decoded_bytes.decode("utf-8", errors="replace"),
+                )
+            )
+
+        known_paths = {
+            source.path for source in [*(source_files or []), *artifacts]
+        }
+        tree_by_path = {
+            item.get("path"): item
+            for item in tree_items
+            if isinstance(item.get("path"), str)
+        }
+        while len(artifacts) < 250:
+            missing_imports = self._imported_database_python_paths(
+                [*(source_files or []), *artifacts],
+                tree_items,
+            ) - known_paths
+            if not missing_imports:
+                break
+            for path in sorted(missing_imports):
+                if len(artifacts) >= 250:
+                    self.runtime_config_warnings.append(
+                        "Database artifact discovery stopped at 250 bounded files."
+                    )
+                    break
+                item = tree_by_path.get(path)
+                if not item:
+                    known_paths.add(path)
+                    continue
+                if (item.get("size") or 0) > MAX_SOURCE_FILE_BYTES:
+                    self.runtime_config_warnings.append(
+                        f"Database artifact '{path}' was too large to inspect."
+                    )
+                    known_paths.add(path)
+                    continue
+                artifact = await self._fetch_imported_python_artifact(
+                    client,
+                    endpoint,
+                    item,
+                )
+                known_paths.add(path)
+                if artifact:
+                    artifacts.append(artifact)
+        return artifacts
+
+    def _imported_database_python_paths(
+        self,
+        sources: list[SourceFile],
+        tree_items: list[dict],
+    ) -> set[str]:
+        module_paths: dict[str, str] = {}
+        for item in tree_items:
+            path = item.get("path", "")
+            if (
+                item.get("type") != "blob"
+                or not path.lower().endswith(".py")
+                or self._is_excluded_source_path(path)
+            ):
+                continue
+            module_name = self._python_module_name(path)
+            if module_name:
+                module_paths[module_name] = path
+
+        loaded: dict[str, tuple[str, ast.Module]] = {}
+        for source in sources:
+            if not source.path.lower().endswith(".py"):
+                continue
+            try:
+                loaded[self._python_module_name(source.path)] = (
+                    source.path,
+                    ast.parse(source.content),
+                )
+            except SyntaxError:
+                continue
+        loaded.pop("", None)
+        module_names = set(module_paths)
+        roots = [
+            module_name
+            for module_name, (_, tree) in loaded.items()
+            if self._is_database_initializer_ast(tree)
+        ]
+        pending = list(roots)
+        visited: set[str] = set()
+        missing: set[str] = set()
+        relevant_parts = {
+            "db", "database", "databases", "model", "models",
+            "migration", "migrations", "schema", "schemas",
+        }
+        while pending:
+            current_name = pending.pop()
+            if current_name in visited:
+                continue
+            visited.add(current_name)
+            loaded_item = loaded.get(current_name)
+            if loaded_item is None:
+                continue
+            current_path, tree = loaded_item
+            package = self._python_package_name(current_path)
+            for import_node in ast.walk(tree):
+                if not isinstance(import_node, (ast.Import, ast.ImportFrom)):
+                    continue
+                targets, attempted, imported_names = self._python_import_targets(
+                    import_node,
+                    package,
+                    module_names,
+                )
+                for target in targets:
+                    path = module_paths.get(target)
+                    if not path:
+                        continue
+                    parts = {
+                        part.casefold()
+                        for part in PurePosixPath(path).parts[:-1]
+                    }
+                    is_relevant = (
+                        bool(parts & relevant_parts)
+                        or bool(imported_names & {"base", "modelbase", "declarativebase"})
+                    )
+                    loaded_target = loaded.get(target)
+                    if loaded_target:
+                        is_relevant = is_relevant or self._is_sqlalchemy_module_ast(
+                            loaded_target[1]
+                        )
+                    if not is_relevant:
+                        continue
+                    if loaded_target:
+                        pending.append(target)
+                    else:
+                        missing.add(path)
+                _ = attempted
+        return missing
+
+    async def _fetch_imported_python_artifact(
+        self,
+        client: httpx.AsyncClient,
+        endpoint: str,
+        item: dict,
+    ) -> SourceFile | None:
+        path = item.get("path", "")
+        response = await client.get(
+            f"{endpoint}/contents/{quote(path, safe='')}"
+        )
+        if response.status_code in {403, 429}:
+            self.runtime_config_warnings.append(
+                f"Database artifact '{path}' could not be retrieved because GitHub rate-limited the request."
+            )
+            return None
+        if response.status_code == 404:
+            self.runtime_config_warnings.append(
+                f"Database artifact '{path}' disappeared during analysis."
+            )
+            return None
+        response.raise_for_status()
+        try:
+            payload = response.json()
+        except ValueError:
+            self.runtime_config_warnings.append(
+                f"Database artifact '{path}' returned an invalid GitHub response."
+            )
+            return None
+        if (
+            not isinstance(payload, dict)
+            or payload.get("type") != "file"
+            or payload.get("encoding") != "base64"
+            or not isinstance(payload.get("content"), str)
+        ):
+            self.runtime_config_warnings.append(
+                f"Database artifact '{path}' had an unsupported GitHub content format."
+            )
+            return None
+        encoded_content = "".join(payload["content"].split())
+        if len(encoded_content) > MAX_ENCODED_CONTENT_CHARS:
+            self.runtime_config_warnings.append(
+                f"Database artifact '{path}' was too large to inspect."
+            )
+            return None
+        try:
+            decoded_bytes = base64.b64decode(encoded_content, validate=True)
+        except (binascii.Error, ValueError):
+            self.runtime_config_warnings.append(
+                f"Database artifact '{path}' could not be decoded."
+            )
+            return None
+        if len(decoded_bytes) > MAX_SOURCE_FILE_BYTES:
+            self.runtime_config_warnings.append(
+                f"Database artifact '{path}' was too large to inspect."
+            )
+            return None
+        return SourceFile(
+            path=path,
+            language="python",
+            content=decoded_bytes.decode("utf-8", errors="replace"),
+        )
+
+    @staticmethod
+    def _python_module_name(path: str) -> str:
+        pure_path = PurePosixPath(path)
+        if pure_path.suffix.casefold() != ".py":
+            return ""
+        parts = list(pure_path.with_suffix("").parts)
+        if parts and parts[-1] == "__init__":
+            parts.pop()
+        return ".".join(parts)
+
+    @staticmethod
+    def _python_package_name(path: str) -> str:
+        pure_path = PurePosixPath(path)
+        parts = list(pure_path.with_suffix("").parts)
+        if parts and parts[-1] == "__init__":
+            return ".".join(parts[:-1])
+        return ".".join(parts[:-1])
+
+    @staticmethod
+    def _is_database_initializer_ast(tree: ast.Module) -> bool:
+        has_sqlalchemy = any(
+            (
+                isinstance(node, ast.Import)
+                and any(alias.name.startswith("sqlalchemy") for alias in node.names)
+            )
+            or (
+                isinstance(node, ast.ImportFrom)
+                and (node.module or "").startswith("sqlalchemy")
+            )
+            for node in ast.walk(tree)
+        )
+        if not has_sqlalchemy:
+            return False
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                name = ast.unparse(node.func) if hasattr(ast, "unparse") else ""
+                if name.rsplit(".", 1)[-1] in {"create_engine", "sessionmaker"} or name.endswith(".metadata.create_all"):
+                    return True
+            if isinstance(node, ast.Name) and node.id in {
+                "DATABASE_URL", "DATABASE_URI", "CONNECTION_STRING"
+            }:
+                return True
+        return False
+
+    @staticmethod
+    def _is_sqlalchemy_module_ast(tree: ast.Module) -> bool:
+        return any(
+            (
+                isinstance(node, ast.Import)
+                and any(alias.name.startswith("sqlalchemy") for alias in node.names)
+            )
+            or (
+                isinstance(node, ast.ImportFrom)
+                and (node.module or "").startswith("sqlalchemy")
+            )
+            or (
+                isinstance(node, ast.Name)
+                and node.id in {"DeclarativeBase", "declarative_base", "mapped_column", "Mapped"}
+            )
+            for node in ast.walk(tree)
+        )
+
+    @classmethod
+    def _python_import_targets(
+        cls,
+        node: ast.Import | ast.ImportFrom,
+        package: str,
+        module_names: set[str],
+    ) -> tuple[list[str], list[str], set[str]]:
+        candidates: list[str] = []
+        attempted: list[str] = []
+        imported_names: set[str] = set()
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                attempted.append(alias.name)
+                if alias.name in module_names:
+                    candidates.append(alias.name)
+            return candidates, attempted, imported_names
+        if node.level:
+            package_parts = package.split(".") if package else []
+            keep = max(0, len(package_parts) - node.level + 1)
+            base_parts = package_parts[:keep]
+            if node.module:
+                base_parts.extend(node.module.split("."))
+            base = ".".join(base_parts)
+        else:
+            base = node.module or ""
+        if base:
+            attempted.append(base)
+            if base in module_names:
+                candidates.append(base)
+        for alias in node.names:
+            imported_names.add(alias.name.casefold())
+            if alias.name == "*":
+                continue
+            submodule = ".".join(part for part in (base, alias.name) if part)
+            attempted.append(submodule)
+            if submodule in module_names:
+                candidates.append(submodule)
+        return list(dict.fromkeys(candidates)), attempted, imported_names
+
+    @staticmethod
+    def _is_database_artifact_path(path: str) -> bool:
+        pure_path = PurePosixPath(path)
+        name = pure_path.name.casefold()
+        extension = pure_path.suffix.casefold()
+        parts = {part.casefold() for part in pure_path.parts[:-1]}
+        if parts & EXCLUDED_SOURCE_DIRECTORIES:
+            return False
+        return (
+            extension in DATABASE_ARTIFACT_EXTENSIONS
+            or name in DATABASE_ARTIFACT_FILENAMES
+            or bool(parts & DATABASE_ARTIFACT_DIRECTORY_PARTS)
+        )
 
     async def _fetch_runtime_config_files(
         self,

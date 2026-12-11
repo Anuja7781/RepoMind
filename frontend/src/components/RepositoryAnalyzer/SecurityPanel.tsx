@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import { ChevronDown, ChevronRight, ShieldAlert } from "lucide-react"
-import type { AnalysisCoverage, SecurityAnalysis, SecurityFinding } from "@/services/analysisApi"
+import type { AnalysisCoverage, RepositoryAnalysis, SecurityAnalysis, SecurityFinding } from "@/services/analysisApi"
+import { getSecurityPresentation } from "@/services/analysisApi"
 
 const SEVERITY_ORDER = ["critical", "high", "medium", "low", "informational"] as const
 type Severity = (typeof SEVERITY_ORDER)[number]
@@ -28,10 +29,16 @@ function FindingCard({ finding }: { finding: SecurityFinding }) {
   const location = finding.line == null
     ? finding.file
     : `${finding.file}:${finding.line}${finding.line_end != null && finding.line_end > finding.line ? `-${finding.line_end}` : ""}`
+  const statusLabel = finding.status_label || "potential"
+  const statusConfig = {
+    confirmed: { label: "Confirmed", color: "#ef4444", bg: "#ef444415" },
+    potential: { label: "Potential", color: "#fbbf24", bg: "#fbbf2415" },
+    informational: { label: "Informational", color: "#94a3b8", bg: "#94a3b815" },
+  }[statusLabel]
 
   return (
     <details
-      className="rounded-xl border overflow-hidden transition-colors"
+      className="finding-card rounded-xl border overflow-hidden transition-colors"
       style={{ borderColor: open ? `${cfg.color}40` : "rgba(255,255,255,0.08)", backgroundColor: open ? cfg.bg : "rgba(14,14,26,0.6)" }}
       onToggle={event => setOpen(event.currentTarget.open)}
     >
@@ -45,6 +52,9 @@ function FindingCard({ finding }: { finding: SecurityFinding }) {
               <span className="rounded px-1.5 py-0.5 text-[11px] font-mono" style={{ backgroundColor: cfg.bg, color: cfg.color }}>{cfg.label}</span>
               <span className="rounded border border-white/[0.08] px-1.5 py-0.5 text-[11px] text-gray-400">
                 {finding.confidence} confidence
+              </span>
+              <span className="rounded px-1.5 py-0.5 text-[11px]" style={{ color: statusConfig.color, backgroundColor: statusConfig.bg }}>
+                {statusConfig.label}
               </span>
               <span className="text-[11px] text-gray-500">{finding.category}</span>
             </div>
@@ -67,6 +77,28 @@ function FindingCard({ finding }: { finding: SecurityFinding }) {
             <p className="text-xs leading-relaxed text-gray-400">{finding.impact}</p>
           </div>
         )}
+        {(finding.untrusted_source || finding.vulnerable_sink || finding.vulnerability_path?.length) && (
+          <div className="grid gap-2 md:grid-cols-2">
+            {finding.untrusted_source && (
+              <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-3">
+                <div className="mb-1 text-[11px] text-gray-500">Untrusted source</div>
+                <div className="font-mono text-xs text-amber-300">{finding.untrusted_source}</div>
+              </div>
+            )}
+            {finding.vulnerable_sink && (
+              <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-3">
+                <div className="mb-1 text-[11px] text-gray-500">Vulnerable sink</div>
+                <div className="font-mono text-xs text-red-300">{finding.vulnerable_sink}</div>
+              </div>
+            )}
+            {finding.vulnerability_path?.length ? (
+              <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-3 md:col-span-2">
+                <div className="mb-1 text-[11px] text-gray-500">Evidence path</div>
+                <div className="text-xs text-gray-400">{finding.vulnerability_path.join(" → ")}</div>
+              </div>
+            ) : null}
+          </div>
+        )}
         <div className="rounded-lg border border-violet-500/15 bg-violet-500/5 p-3">
           <div className="mb-1 font-mono text-xs text-violet-300/70">Source evidence</div>
           {evidenceAvailable
@@ -77,10 +109,47 @@ function FindingCard({ finding }: { finding: SecurityFinding }) {
           <div className="mb-1 font-mono text-xs text-green-400/70">Recommended action</div>
           <p className="text-xs leading-relaxed text-gray-400">{finding.recommendation || "No remediation guidance was included in this result."}</p>
         </div>
+        {finding.corrected_code && (
+          <div className="rounded-lg border border-emerald-500/15 bg-emerald-500/5 p-3">
+            <div className="mb-1 font-mono text-xs text-emerald-400/70">Corrected code example</div>
+            <pre className="whitespace-pre-wrap break-words font-mono text-xs text-gray-300">{finding.corrected_code}</pre>
+          </div>
+        )}
+        <div className="grid gap-3 md:grid-cols-3">
+          <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-3">
+            <div className="text-[11px] text-gray-500">RepoMind finding risk</div>
+            <div className="mt-1 font-mono text-lg font-bold text-violet-300">{finding.repo_risk_score?.toFixed(1) ?? "0.0"} / 10</div>
+            {finding.repo_risk_factors && <div className="mt-2 space-y-1 text-[10px] text-gray-500">{Object.entries(finding.repo_risk_factors).map(([factor, points]) => <div key={factor}>{factor}: +{points}</div>)}</div>}
+          </div>
+          <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-3">
+            <div className="text-[11px] text-gray-500">Detection confidence</div>
+            <div className="mt-1 font-mono text-lg font-bold text-cyan-300">{finding.confidence_score ?? 50}%</div>
+            <p className="mt-1 text-[10px] leading-relaxed text-gray-500">{finding.confidence_rationale || "Evidence supports limited static confidence."}</p>
+          </div>
+          <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-3">
+            <div className="text-[11px] text-gray-500">Official CVSS</div>
+            {finding.cvss ? (
+              <div className="mt-1 font-mono text-sm text-gray-300">
+                {String(finding.cvss.score ?? "Unavailable")} · CVSS {String(finding.cvss.version ?? "unknown")}
+              </div>
+            ) : (
+              <p className="mt-1 text-[10px] text-gray-500">No matched official CVSS record.</p>
+            )}
+          </div>
+        </div>
+        {finding.references?.length ? (
+          <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-3">
+            <div className="mb-2 text-[11px] text-gray-500">Official references</div>
+            <div className="flex flex-wrap gap-2">
+              {finding.references.map(reference => <a key={reference} href={reference} target="_blank" rel="noreferrer" className="break-all text-[11px] text-violet-300 underline decoration-violet-500/30">{reference}</a>)}
+            </div>
+          </div>
+        ) : null}
         <div className="flex flex-wrap gap-2 text-[11px] text-gray-500">
-          {finding.rule_id && <span className="rounded border border-white/[0.08] px-2 py-1 font-mono">Rule {finding.rule_id}</span>}
+          {finding.rule_id && <span className="rounded border border-white/[0.08] px-2 py-1 font-mono">Rule {finding.rule_id}{finding.rule_version ? ` · v${finding.rule_version}` : ""}</span>}
           {finding.cwe && <span className="rounded border border-white/[0.08] px-2 py-1 font-mono">{finding.cwe}</span>}
           {finding.owasp && <span className="rounded border border-white/[0.08] px-2 py-1 font-mono">OWASP {finding.owasp}</span>}
+          {finding.asvs && <span className="rounded border border-white/[0.08] px-2 py-1 font-mono">ASVS {finding.asvs}</span>}
           {finding.detection_method && <span className="rounded border border-white/[0.08] px-2 py-1">{finding.detection_method.replace(/_/g, " ")}</span>}
         </div>
         {finding.false_positive_cases?.length ? (
@@ -152,10 +221,12 @@ function CoverageItem({ label, value }: { label: string; value: number | string 
 }
 
 export default function SecurityPanel({
+  repository,
   analysis,
   coverage,
   analysisId,
 }: {
+  repository?: RepositoryAnalysis | null
   analysis?: SecurityAnalysis | null
   coverage?: AnalysisCoverage | null
   analysisId?: string | null
@@ -163,12 +234,18 @@ export default function SecurityPanel({
   const [query, setQuery] = useState("")
   const [severityFilter, setSeverityFilter] = useState("all")
   const [confidenceFilter, setConfidenceFilter] = useState("all")
+  const [owaspFilter, setOwaspFilter] = useState("all")
+  const [statusFilter, setStatusFilter] = useState("all")
+  const [sortBy, setSortBy] = useState("severity")
   const [showAll, setShowAll] = useState(false)
 
   useEffect(() => {
     setQuery("")
     setSeverityFilter("all")
     setConfidenceFilter("all")
+    setOwaspFilter("all")
+    setStatusFilter("all")
+    setSortBy("severity")
     setShowAll(false)
   }, [analysisId])
 
@@ -176,7 +253,8 @@ export default function SecurityPanel({
     return <div className="rounded-xl border border-white/[0.06] bg-[#0e0e1a] p-6 text-center text-sm text-gray-500">Security analysis is unavailable or did not complete. No security conclusion can be drawn.</div>
   }
 
-  const findings = analysis.findings ?? []
+  const securityPresentation = getSecurityPresentation(analysis, coverage)
+  const findings = securityPresentation.findings
   const counts: Record<Severity, number> = {
     critical: 0,
     high: 0,
@@ -189,18 +267,24 @@ export default function SecurityPanel({
     .filter(finding => (
       (severityFilter === "all" || finding.severity === severityFilter)
       && (confidenceFilter === "all" || finding.confidence === confidenceFilter)
-      && `${finding.title} ${finding.file} ${finding.rule_id ?? finding.rule} ${finding.category}`
+      && (owaspFilter === "all" || finding.owasp === owaspFilter)
+      && (statusFilter === "all" || (finding.status_label || "potential") === statusFilter)
+      && `${finding.title} ${finding.file} ${finding.rule_id ?? finding.rule} ${finding.category} ${finding.cwe ?? ""} ${finding.advisory ? JSON.stringify(finding.advisory) : ""}`
         .toLowerCase()
         .includes(query.trim().toLowerCase())
     ))
-    .sort((left, right) => (
-      SEV_CONFIG[severityFor(left.severity)].order - SEV_CONFIG[severityFor(right.severity)].order
-      || (CONFIDENCE_ORDER[left.confidence.toLowerCase()] ?? 9) - (CONFIDENCE_ORDER[right.confidence.toLowerCase()] ?? 9)
-      || left.file.localeCompare(right.file)
-      || (left.line ?? Number.MAX_SAFE_INTEGER) - (right.line ?? Number.MAX_SAFE_INTEGER)
-      || left.title.localeCompare(right.title)
-      || left.id.localeCompare(right.id)
-    ))
+    .sort((left, right) => {
+      if (sortBy === "risk") return (right.repo_risk_score ?? 0) - (left.repo_risk_score ?? 0)
+      if (sortBy === "confidence") return (right.confidence_score ?? 0) - (left.confidence_score ?? 0)
+      return (
+        SEV_CONFIG[severityFor(left.severity)].order - SEV_CONFIG[severityFor(right.severity)].order
+        || (CONFIDENCE_ORDER[left.confidence.toLowerCase()] ?? 9) - (CONFIDENCE_ORDER[right.confidence.toLowerCase()] ?? 9)
+        || left.file.localeCompare(right.file)
+        || (left.line ?? Number.MAX_SAFE_INTEGER) - (right.line ?? Number.MAX_SAFE_INTEGER)
+        || left.title.localeCompare(right.title)
+        || left.id.localeCompare(right.id)
+      )
+    })
 
   const visibleFindings = showAll ? filteredFindings : filteredFindings.slice(0, DISPLAY_LIMIT)
   const categories = Object.entries(findings.reduce<Record<string, number>>((acc, finding) => {
@@ -218,11 +302,40 @@ export default function SecurityPanel({
 
   return (
     <div className="space-y-4">
+      <section className="rounded-2xl border border-violet-500/15 bg-gradient-to-r from-[#12121f] to-[#0e0e1a] p-5" aria-label="Security assessment header">
+        <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
+          <div>
+            <div className="text-xs font-mono uppercase tracking-widest text-violet-400">Security Assessment</div>
+            <h2 className="mt-2 text-2xl font-black text-white">{repository ? `${repository.owner}/${repository.name}` : "Repository Security"}</h2>
+            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500">
+              <span>Branch: <span className="text-gray-300">{repository?.coverage?.branch || repository?.default_branch || "Unknown"}</span></span>
+              <span>Commit: <span className="font-mono text-gray-300">{coverage?.commit_id || "Unknown"}</span></span>
+              <span>Scanned: <span className="text-gray-300">{coverage?.analyzed_at ? new Date(coverage.analyzed_at).toLocaleString() : "Unavailable"}</span></span>
+              <span>Duration: <span className="text-gray-300">{analysis.scan_duration_seconds != null ? `${analysis.scan_duration_seconds}s` : "Unavailable"}</span></span>
+            </div>
+          </div>
+          <div className="flex items-center gap-4 rounded-xl border border-white/[0.08] bg-white/[0.02] px-5 py-4">
+            <div>
+              <div className="text-[10px] font-mono uppercase tracking-widest text-gray-500">RepoMind posture</div>
+              <div className="mt-1 text-3xl font-black text-emerald-300">{securityPresentation.posture?.toFixed(1) ?? "Unavailable"} <span className="text-sm text-gray-500">/10</span></div>
+            </div>
+            <div className="h-10 w-px bg-white/[0.08]" />
+            <div className="text-xs text-gray-400">
+              <div>{analysis.status === "completed" ? "Assessment completed" : analysis.status}</div>
+              <div className="mt-1 text-gray-500">{securityPresentation.uniqueCount} unique findings · {analysis.files_scanned} files scanned</div>
+            </div>
+          </div>
+        </div>
+      </section>
       <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-label="Security analysis summary">
         <div className="rounded-xl border border-white/[0.08] bg-[#12121f] p-4">
           <div className="text-xs font-mono uppercase tracking-widest text-gray-500">Security score</div>
-          <div className="mt-2 text-lg font-semibold text-gray-300">Not provided</div>
-          <p className="mt-1 text-xs leading-relaxed text-gray-500">This analyzer has no validated security-score formula. Findings and scan coverage are reported separately.</p>
+          <div className="mt-2 text-2xl font-bold text-emerald-300">{securityPresentation.posture?.toFixed(1) ?? "Unavailable"} / 10</div>
+          <p className="mt-1 text-xs leading-relaxed text-gray-500">RepoMind posture heuristic. This is not an official CVSS score.</p>
+          <p className="mt-2 text-[11px] text-gray-600">
+            {securityPresentation.uniqueCount} unique findings ·
+            {" "}{securityPresentation.coverageFraction != null ? `${Math.round(securityPresentation.coverageFraction * 100)}% source coverage` : "Coverage unavailable"}
+          </p>
         </div>
         {SEVERITY_ORDER.map(severity => {
           const config = SEV_CONFIG[severity]
@@ -244,6 +357,29 @@ export default function SecurityPanel({
       </p>
 
       <CoverageSummary analysis={analysis} coverage={coverage} />
+
+      <details className="rounded-xl border border-white/[0.08] bg-[#12121f] p-4">
+        <summary className="cursor-pointer text-xs font-mono uppercase tracking-widest text-violet-300">How is this score calculated?</summary>
+        <div className="mt-3 grid gap-3 md:grid-cols-2">
+          <div>
+            <p className="text-xs leading-relaxed text-gray-400">
+              RepoMind security posture is a heuristic 0-10 score, not CVSS. Higher is stronger.
+            </p>
+            <p className="mt-2 rounded-lg border border-white/[0.06] bg-[#0a0a0f] p-3 font-mono text-[11px] leading-relaxed text-gray-400">
+              {analysis.security_risk_formula || "Posture = 10 - severity-weighted finding burden; no official CVSS data is used."}
+            </p>
+          </div>
+          <div className="rounded-lg border border-white/[0.06] bg-[#0a0a0f] p-3">
+            <div className="mb-2 text-[11px] text-gray-500">Factor contributions</div>
+            {Object.entries(analysis.security_risk_factors || {}).map(([factor, points]) => (
+              <div key={factor} className="flex justify-between border-t border-white/[0.04] py-1.5 text-xs">
+                <span className="capitalize text-gray-400">{factor}</span><span className="font-mono text-red-300">{points}</span>
+              </div>
+            ))}
+            {Object.keys(analysis.security_risk_factors || {}).length === 0 && <div className="text-xs text-gray-600">No factor data is available.</div>}
+          </div>
+        </div>
+      </details>
 
       <div className="grid gap-4 md:grid-cols-2">
         <div className="rounded-xl border border-white/[0.08] bg-[#12121f] p-4">
@@ -310,6 +446,21 @@ export default function SecurityPanel({
         <select aria-label="Filter by confidence" value={confidenceFilter} onChange={event => setConfidenceFilter(event.target.value)} className="rounded-lg border border-white/[0.08] bg-[#0a0a0f] px-3 py-2 text-xs text-gray-300">
           <option value="all">All confidence</option>
           <option value="high">High confidence</option><option value="medium">Medium confidence</option><option value="low">Low confidence</option>
+        </select>
+        <select aria-label="Filter by OWASP category" value={owaspFilter} onChange={event => setOwaspFilter(event.target.value)} className="rounded-lg border border-white/[0.08] bg-[#0a0a0f] px-3 py-2 text-xs text-gray-300">
+          <option value="all">All OWASP categories</option>
+          {[...new Set(findings.map(finding => finding.owasp).filter((value): value is string => Boolean(value)))].sort().map(value => <option key={value} value={value}>{value}</option>)}
+        </select>
+        <select aria-label="Filter by finding status" value={statusFilter} onChange={event => setStatusFilter(event.target.value)} className="rounded-lg border border-white/[0.08] bg-[#0a0a0f] px-3 py-2 text-xs text-gray-300">
+          <option value="all">All statuses</option>
+          <option value="confirmed">Confirmed</option>
+          <option value="potential">Potential</option>
+          <option value="informational">Informational</option>
+        </select>
+        <select aria-label="Sort findings" value={sortBy} onChange={event => setSortBy(event.target.value)} className="rounded-lg border border-white/[0.08] bg-[#0a0a0f] px-3 py-2 text-xs text-gray-300">
+          <option value="severity">Sort: severity</option>
+          <option value="risk">Sort: RepoMind risk</option>
+          <option value="confidence">Sort: confidence</option>
         </select>
       </div>
 

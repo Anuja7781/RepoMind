@@ -1,5 +1,10 @@
 from app.schemas import SourceFile
-from app.services.security_analyzer import SecurityAnalyzer
+from app.services.security_analyzer import (
+    SecurityAnalyzer,
+    calculate_security_posture,
+    normalized_finding_fingerprint,
+    normalize_security_presentation,
+)
 
 
 def test_python_rules_report_evidence_backed_findings_once_per_rule_line():
@@ -340,3 +345,306 @@ def test_no_supported_files_has_explicit_incomplete_status():
     assert result.status == "no_eligible_files"
     assert result.files_scanned == 0
     assert result.files_skipped == 1
+
+
+def test_security_posture_and_finding_risk_are_documented_not_cvss():
+    result = _analyze("eval(user_input)\n")
+    finding = result.findings[0]
+
+    assert finding.rule_version == "2025.1"
+    assert finding.rule_name
+    assert finding.asvs
+    assert finding.status_label in {"confirmed", "potential", "informational"}
+    assert 0 <= finding.repo_risk_score <= 10
+    assert 0 <= finding.confidence_score <= 100
+    assert finding.corrected_code
+    assert finding.references
+    assert 0 <= result.security_risk_score <= 10
+    assert "severity weight" in result.security_risk_formula
+
+
+def test_dependency_manifest_matching_is_not_a_fake_cve(monkeypatch):
+    import app.services.security_analyzer as security_module
+
+    monkeypatch.setattr(
+        security_module,
+        "_query_osv",
+        lambda ecosystem, package, version: [{
+            "id": "OSV-TEST-1",
+            "summary": "Test advisory",
+            "affected": [{"ranges": [{"events": [{"introduced": "0"}, {"fixed": "2.0.0"}]}]}],
+            "severity": [{"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}],
+            "aliases": ["CVE-2025-0001"],
+            "database_specific": {"severity": "HIGH"},
+            "published": "2025-01-01T00:00:00Z",
+            "modified": "2025-01-02T00:00:00Z",
+            "references": [{"url": "https://nvd.nist.gov/vuln/detail/CVE-2025-0001"}],
+        }],
+    )
+    result = SecurityAnalyzer().analyze([
+        SourceFile(path="requirements.txt", language="text", content="example-package==1.0.0\n"),
+    ])
+
+    findings = [finding for finding in result.findings if finding.rule == "unsafe_dependency"]
+    assert len(findings) == 1
+    assert findings[0].advisory["package"] == "example-package"
+    assert findings[0].advisory["installed_version"] == "1.0.0"
+    assert findings[0].advisory["fixed_versions"] == ["2.0.0"]
+    assert findings[0].advisory["source"] == "OSV.dev"
+    assert findings[0].cvss["vector"].startswith("CVSS:")
+
+
+def test_ssrf_taint_reaches_outbound_request_in_python():
+    result = _analyze(
+        "def fetch(request):\n"
+        "    return requests.get(request.args['url'])\n"
+    )
+    finding = next((item for item in result.findings if item.rule == "ssrf"), None)
+    assert finding is not None
+    assert finding.line == 2
+    assert "requests.get" in finding.evidence
+    assert finding.cwe == "CWE-918"
+    assert finding.owasp == "A10:2025"
+    assert finding.asvs == "V12.6.1"
+
+
+def test_path_traversal_and_safe_baseline():
+    unsafe = _analyze(
+        "def download(request):\n"
+        "    return open(request.args['file'], 'rb')\n"
+    )
+    safe = _analyze(
+        "safe_path = (base_dir / 'document.txt').resolve()\n"
+        "open(safe_path, 'rb')\n"
+    )
+    assert any(item.rule == "path_traversal" for item in unsafe.findings)
+    assert not any(item.rule == "path_traversal" for item in safe.findings)
+
+
+def test_idor_object_lookup_is_taint_backed():
+    result = _analyze(
+        "def get_record(request):\n"
+        "    record = session.query(User).filter(id=request.args['id']).first()\n"
+        "    return record\n"
+    )
+    finding = next((item for item in result.findings if item.rule == "idor"), None)
+    assert finding is not None
+    assert finding.cwe == "CWE-639"
+    assert finding.owasp == "A01:2025"
+    assert finding.untrusted_source == "caller-controlled object identifier"
+
+
+def test_broken_access_control_requires_route_mutation_without_auth_context():
+    unsafe = _analyze(
+        "@app.delete('/records/{record_id}')\n"
+        "def delete_record(record_id):\n"
+        "    session.execute(delete(Record).where(Record.id == record_id))\n"
+    )
+    safe = _analyze(
+        "@app.delete('/records/{record_id}')\n"
+        "def delete_record(record_id, current_user):\n"
+        "    session.execute(delete(Record).where(Record.id == record_id))\n"
+    )
+    assert any(item.rule == "broken_access_control" for item in unsafe.findings)
+    assert not any(item.rule == "broken_access_control" for item in safe.findings)
+
+
+def test_auth_session_upload_and_exposure_rules_are_exact():
+    result = _analyze(
+        "password_hash = hashlib.md5(password).hexdigest()\n"
+        "response.set_cookie('session', session_id)\n"
+        "stored = uploaded_file.save(request.args['name'])\n"
+        "logger.info(password)\n"
+    )
+    rules = {item.rule for item in result.findings}
+    assert {"auth_weakness", "session_weakness", "unsafe_upload", "information_exposure"} <= rules
+    for rule in {"auth_weakness", "session_weakness", "unsafe_upload", "information_exposure"}:
+        finding = next(item for item in result.findings if item.rule == rule)
+        assert finding.line
+        assert finding.evidence
+        assert finding.status_label in {"confirmed", "potential"}
+
+
+def test_security_headers_and_misconfiguration_are_context_checked():
+    result = _analyze(
+        "from fastapi import FastAPI\n"
+        "app = FastAPI(debug=True)\n"
+    )
+    rules = {item.rule for item in result.findings}
+    assert "debug_true" in rules
+    assert "security_headers" in rules
+
+    safe = _analyze(
+        "app = FastAPI()\n"
+        "app.add_middleware(SecurityHeadersMiddleware)\n"
+        "headers = {'Content-Security-Policy': 'default-src self'}\n"
+    )
+    assert not any(item.rule == "security_headers" for item in safe.findings)
+
+
+def test_javascript_ssrf_path_upload_and_session_rules():
+    result = _analyze(
+        "const url = req.query.url;\n"
+        "fetch(url);\n"
+        "const file = req.query.file;\n"
+        "fs.readFile(file);\n"
+        "res.cookie('session', token);\n"
+        "console.log(password);\n",
+        "typescript",
+    )
+    rules = {item.rule for item in result.findings}
+    assert {"ssrf", "path_traversal", "session_weakness", "information_exposure"} <= rules
+
+
+def test_security_posture_score_cases():
+    def finding(severity="medium", confidence="medium"):
+        return type("Finding", (), {"severity": severity, "confidence": confidence})()
+
+    posture, _, _, _ = calculate_security_posture([], 1.0)
+    assert posture == 10.0
+
+    posture, _, _, _ = calculate_security_posture([finding("low", "high")], 1.0)
+    assert 9.0 <= posture <= 10.0
+
+    posture, _, _, _ = calculate_security_posture([finding("medium", "high")], 1.0)
+    assert 7.0 <= posture < 10.0
+
+    posture, _, _, _ = calculate_security_posture([finding("high", "high")], 1.0)
+    assert 5.0 <= posture < 9.0
+
+    mixed = [
+        finding("high", "medium"),
+        finding("medium", "medium"),
+        finding("low", "high"),
+    ]
+    posture, risk, _, _ = calculate_security_posture(mixed, 1.0)
+    assert 0.0 < posture < 10.0
+    assert risk > 0
+
+    reported_31 = [
+        *(finding("high", "medium") for _ in range(5)),
+        *(finding("medium", "medium") for _ in range(26)),
+    ]
+    posture, risk, _, _ = calculate_security_posture(reported_31, 110 / 112)
+    assert posture == 1.9
+    assert risk > 0
+
+    posture, _, _, _ = calculate_security_posture([finding("medium", "low")], 1.0)
+    low_confidence_posture = posture
+    posture, _, _, _ = calculate_security_posture([finding("medium", "high")], 1.0)
+    assert low_confidence_posture > posture
+
+    posture, _, _, _ = calculate_security_posture([finding("medium", "medium")], 0.5)
+    assert posture < 5.1
+
+    posture, _, _, _ = calculate_security_posture(None, 1.0)
+    assert posture is None
+    posture, _, _, _ = calculate_security_posture([], None)
+    assert posture is None
+
+
+def test_resolved_findings_improve_posture():
+    finding = type("Finding", (), {"severity": "high", "confidence": "high"})()
+    before, _, _, _ = calculate_security_posture([finding], 1.0)
+    after, _, _, _ = calculate_security_posture([finding], 1.0, resolved_count=1)
+    assert after > before
+
+
+def test_finding_fingerprints_are_stable_normalized_and_deduplicated():
+    first = normalized_finding_fingerprint("SEC-024", "src\\\\app.py", 12, "header CSP missing")
+    second = normalized_finding_fingerprint("SEC-024", "src/app.py", 12, " header   CSP missing ")
+    assert first == second
+
+    result = SecurityAnalyzer().analyze([
+        SourceFile(
+            path="app.py",
+            language="python",
+            content=(
+                "app = FastAPI(debug=True)\n"
+                "app = FastAPI(debug=True)\n"
+            ),
+        )
+    ])
+    fingerprints = [
+        finding.fingerprint
+        for finding in result.findings
+        if finding.rule == "debug_true"
+    ]
+    assert len(fingerprints) == len(set(fingerprints))
+
+
+def test_duplicate_security_findings_use_unique_count_and_consolidated_recommendations():
+    result = SecurityAnalyzer().analyze([
+        SourceFile(
+            path="app.py",
+            language="python",
+            content=(
+                "app = FastAPI(debug=True)\n"
+                "app = FastAPI()\n"
+                "app.add_middleware(SecurityHeadersMiddleware)\n"
+            ),
+        )
+    ])
+    assert result.unique_finding_count == len(result.findings)
+    recommendations = {
+        item["rule_id"]: item
+        for item in result.consolidated_recommendations
+    }
+    assert all(item["finding_count"] >= 1 for item in recommendations.values())
+
+
+def test_saved_31_finding_snapshot_is_normalized_not_rewritten():
+    findings = [
+        {
+            "rule": "security-rule",
+            "rule_id": "SEC-TEST",
+            "file": f"src/file-{index}.py",
+            "line": index,
+            "column": 1,
+            "evidence": f"finding {index}",
+            "severity": "high" if index < 5 else "medium",
+            "confidence": "medium",
+            "title": f"Finding {index}",
+        }
+        for index in range(31)
+    ]
+    presentation = normalize_security_presentation(
+        {
+            "status": "completed",
+            "findings": findings,
+            "total_findings": 31,
+            "security_risk_score": 0.0,
+            "unique_finding_count": 0,
+            "assessment_coverage": None,
+        },
+        {
+            "status": "partially_complete",
+            "eligible_source_files": 112,
+            "files_security_scanned": 110,
+        },
+    )
+    assert presentation["total_findings"] == 31
+    assert presentation["unique_finding_count"] == 31
+    assert presentation["high_count"] == 5
+    assert presentation["medium_count"] == 26
+    assert presentation["assessment_coverage"] == 110 / 112
+    assert presentation["security_risk_score"] == 1.9
+
+
+def test_saved_missing_coverage_does_not_get_zero_score():
+    presentation = normalize_security_presentation(
+        {
+            "status": "completed",
+            "findings": [{
+                "rule_id": "SEC-007",
+                "severity": "high",
+                "confidence": "high",
+                "file": "db.py",
+                "line": 4,
+                "evidence": "cursor.execute(query)",
+            }],
+        },
+        None,
+    )
+    assert presentation["security_risk_score"] is None
+    assert presentation["assessment_coverage"] is None

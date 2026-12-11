@@ -13,6 +13,19 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock("@/services/analysisSession", () => mocks)
+vi.mock("@/services/userApi", () => ({
+  restoreSession: vi.fn().mockResolvedValue({
+    id: "test-user",
+    name: "Test User",
+    email: "test@example.com",
+  }),
+  loadPersistedRepositories: vi.fn().mockResolvedValue([]),
+  loadAnalysisHistory: vi.fn().mockResolvedValue([]),
+  loginUser: vi.fn(),
+  registerUser: vi.fn(),
+  logoutUser: vi.fn().mockResolvedValue(undefined),
+  getCsrfHeader: vi.fn().mockReturnValue({}),
+}))
 vi.mock("@/components/sections/Nav", () => ({ default: () => null }))
 vi.mock("@/components/sections/Hero", () => ({ default: () => null }))
 vi.mock("@/components/sections/Features", () => ({ default: () => null }))

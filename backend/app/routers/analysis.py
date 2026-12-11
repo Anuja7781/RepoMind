@@ -6,7 +6,11 @@ from datetime import datetime, timezone
 from html import escape
 from io import BytesIO
 
+import logging
+import time
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from sqlalchemy.orm import Session
+from sqlalchemy.exc import SQLAlchemyError
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
@@ -26,6 +30,11 @@ from app.services.ai.schemas import AIAnalysisOutput, AIReasonRequest, AIUnavail
 from app.services.analysis_access import require_analysis_access
 from app.services.analysis_transfer_store import AnalysisTransferStoreFullError
 from app.services.config import ConfigurationError
+from app.db import SessionLocal
+from app.services.persistence import persist_successful_analysis
+from app.services.security_analyzer import normalize_security_presentation
+from app.models import User
+from app.services.auth import get_authenticated_user, require_csrf
 from app.services.github_service import (
     GitHubAPIError,
     GitHubService,
@@ -33,6 +42,7 @@ from app.services.github_service import (
     RepositoryNotFoundError,
 )
 router = APIRouter(dependencies=[Depends(require_analysis_access)])
+logger = logging.getLogger(__name__)
 
 
 NOT_AVAILABLE = "Not available from current repository analysis."
@@ -821,10 +831,30 @@ def build_pdf_report(
     story.append(PageBreak())
     section("6. Security")
     security = analysis.security_analysis
+    normalized_security = normalize_security_presentation(
+        security.model_dump(mode="json"),
+        coverage.model_dump(mode="json"),
+    )
     security_summary = (
-        f"{security.files_scanned} files were scanned; {len(security.findings)} findings were reported. "
-        f"Severity counts: critical {security.critical_count}, high {security.high_count}, "
-        f"medium {security.medium_count}, low {security.low_count}."
+        f"{security.files_scanned} files were scanned; {len(normalized_security['findings'])} unique findings were reported. "
+        f"Severity counts: critical {normalized_security['critical_count']}, high {normalized_security['high_count']}, "
+        f"medium {normalized_security['medium_count']}, low {normalized_security['low_count']}."
+    )
+    unique_count = normalized_security["unique_finding_count"]
+    posture = (
+        f"{normalized_security['security_risk_score']:.1f}/10"
+        if normalized_security["security_risk_score"] is not None
+        else "Unavailable"
+    )
+    coverage = (
+        f"{normalized_security['assessment_coverage'] * 100:.0f}%"
+        if normalized_security["assessment_coverage"] is not None
+        else "Unavailable"
+    )
+    security_summary += (
+        f" RepoMind Security Posture: {posture} (higher is better, internal heuristic, not CVSS); "
+        f"{unique_count} unique findings; assessment coverage {coverage}. "
+        f"{normalized_security['security_risk_formula']}"
     )
     if security.files_skipped or security.skipped_reasons:
         security_summary += f" Skipped files: {security.files_skipped}."
@@ -843,15 +873,15 @@ def build_pdf_report(
         ))
     security_rows = [
         [
-            finding.severity,
-            finding.title,
-            f"{finding.file}:{finding.line}" if finding.line is not None else finding.file,
-            finding.rule_id or finding.rule,
-            " / ".join(value for value in [finding.cwe, finding.owasp] if value) or NOT_AVAILABLE,
-            finding.confidence,
-            f"{finding.evidence or 'Evidence unavailable'} Remediation: {finding.recommendation}",
+            finding.get("severity"),
+            finding.get("title"),
+            f"{finding.get('file')}:{finding.get('line')}" if finding.get("line") is not None else finding.get("file"),
+            finding.get("rule_id") or finding.get("rule"),
+            " / ".join(value for value in [finding.get("cwe"), finding.get("owasp")] if value) or NOT_AVAILABLE,
+            finding.get("confidence"),
+            f"{finding.get('evidence') or 'Evidence unavailable'} Remediation: {finding.get('recommendation')}",
         ]
-        for finding in security.findings
+        for finding in normalized_security["findings"]
     ]
     add_table(
         ["Severity", "Finding", "File:line", "Rule", "CWE / OWASP", "Confidence", "Evidence and remediation"],
@@ -1102,9 +1132,12 @@ async def analyze_repository(
     request: AnalyzeRequest,
     response: Response,
     http_request: Request,
+    user: User = Depends(get_authenticated_user),
 ) -> RepositoryAnalysis:
+    require_csrf(http_request)
     response.headers["Cache-Control"] = "no-store"
     response.headers["Pragma"] = "no-cache"
+    started = time.monotonic()
     try:
         analysis = await GitHubService().analyze_repository(request.repository_url)
     except RepositoryNotFoundError as error:
@@ -1129,12 +1162,27 @@ async def analyze_repository(
         ) from error
     if analysis.analysis_id:
         try:
-            http_request.app.state.analysis_transfer_store.store_snapshot(analysis)
+            http_request.app.state.analysis_transfer_store.store_snapshot(
+                analysis,
+                str(user.id) if SessionLocal is not None and user else None,
+            )
         except AnalysisTransferStoreFullError as error:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="The repository analysis could not be retained for Architecture Drift. Run the analysis again shortly.",
             ) from error
+    if SessionLocal is not None:
+        try:
+            with SessionLocal() as db:
+                persist_successful_analysis(
+                    db,
+                    user.id,
+                    analysis,
+                    trigger_type="manual",
+                    duration_seconds=time.monotonic() - started,
+                )
+        except (ValueError, SQLAlchemyError) as error:
+            logger.warning("PostgreSQL persistence was unavailable for analysis %s: %s", analysis.analysis_id, error)
     return analysis
 
 

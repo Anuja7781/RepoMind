@@ -1,4 +1,5 @@
 import { getAnalysisAuthorizationHeader } from "./analysisAccess"
+import { getCsrfHeader } from "./userApi"
 import type { RepositoryAnalysis } from "./analysisApi"
 
 export interface ImpactEntity {
@@ -246,6 +247,7 @@ async function post<T>(path: string, body: unknown): Promise<T> {
     headers: {
       "Content-Type": "application/json",
       Authorization: getAnalysisAuthorizationHeader(),
+      ...getCsrfHeader(),
     },
     body: JSON.stringify(body),
   })

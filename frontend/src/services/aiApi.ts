@@ -3,6 +3,7 @@ import {
   getAnalysisAuthorizationHeader,
   saveAnalysisAccessKey,
 } from "./analysisAccess"
+import { getCsrfHeader } from "./userApi"
 
 export interface AIAnalysisOutput {
   provider: string
@@ -41,6 +42,7 @@ export async function runAIReasoning(analysis: RepositoryAnalysis): Promise<AIAn
     headers: {
       "Content-Type": "application/json",
       Authorization: authorization,
+      ...getCsrfHeader(),
     },
     body: JSON.stringify({ analysis, agent_summary: {} }),
   })

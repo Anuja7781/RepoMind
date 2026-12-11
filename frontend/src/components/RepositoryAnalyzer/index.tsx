@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react"
+import { lazy, Suspense, useState, useRef, useEffect } from "react"
 import { motion, AnimatePresence } from "framer-motion"
 import { GitBranch as GitBranchIcon, Loader2, CheckCircle2, ChevronRight, ChevronDown, AlertTriangle, GitBranch, Star, GitFork } from "lucide-react"
 import { PRESET_REPOS } from "@/data/mockRepo"
@@ -13,6 +13,8 @@ import SecurityPanel from "./SecurityPanel"
 import MetricsPanel from "./MetricsPanel"
 import DocumentationPanel from "./DocumentationPanel"
 import AIInsights from "./AIInsights"
+
+const DatabaseGraph = lazy(() => import("./DatabaseGraph"))
 
 // ─── Analysis Input ──────────────────────────────────────────────────────────
 function AnalysisInput({ repoUrl, setRepoUrl, onStart, submitLabel }: {
@@ -308,6 +310,7 @@ const RESULT_TABS = [
   { id: "overview",      label: "Overview" },
   { id: "architecture",  label: "Architecture" },
   { id: "knowledge",     label: "Knowledge Graph" },
+  { id: "database",      label: "Database Graph" },
   { id: "security",      label: "Security" },
   { id: "metrics",       label: "Metrics" },
   { id: "bugs",          label: "Bug Prediction" },
@@ -434,7 +437,12 @@ function ResultsView({ result, onReset }: {
             </div>
           )}
           {tab === "knowledge"    && <KnowledgeGraph graph={repository.entity_graph} repository={repository} />}
-          {tab === "security"     && <SecurityPanel analysis={repository.security_analysis} coverage={repository.coverage} analysisId={repository.analysis_id} />}
+          {tab === "database"     && (
+            <Suspense fallback={<div className="rounded-xl border border-white/[0.06] bg-[#07070e] p-6 text-center text-xs text-gray-500" role="status">Loading Database Graph…</div>}>
+              <DatabaseGraph analysis={repository} />
+            </Suspense>
+          )}
+          {tab === "security"     && <SecurityPanel repository={repository} analysis={repository.security_analysis} coverage={repository.coverage} analysisId={repository.analysis_id} />}
           {tab === "metrics"      && <MetricsPanel metrics={repository.metrics} />}
           {tab === "bugs"         && <div className="glass rounded-2xl p-6"><BugPredictionTab bugRisk={repository.bug_risk_analysis} /></div>}
           {tab === "docs"         && <div className="glass rounded-2xl p-6"><DocumentationPanel analysis={repository.documentation_analysis} /></div>}

@@ -1,6 +1,10 @@
 import ast
 import hashlib
 import re
+import time
+import json
+from urllib.parse import urlparse
+import httpx
 from collections.abc import Callable, Iterable
 
 from app.schemas import SecurityAnalysis, SecurityFinding, SourceFile
@@ -25,6 +29,17 @@ PLACEHOLDER_VALUES = {
 }
 
 RULE_METADATA = {
+    "ssrf": ("SEC-016", "CWE-918", "A10:2025", "Server-side request forgery", "SSRF"),
+    "path_traversal": ("SEC-017", "CWE-22", "A01:2025", "Path traversal", "Path Traversal"),
+    "broken_access_control": ("SEC-018", "CWE-284", "A01:2025", "Broken access control", "Broken Access Control"),
+    "idor": ("SEC-019", "CWE-639", "A01:2025", "Insecure direct object reference", "IDOR"),
+    "auth_weakness": ("SEC-020", "CWE-287", "A07:2025", "Authentication weakness", "Authentication"),
+    "session_weakness": ("SEC-021", "CWE-613", "A07:2025", "Session management weakness", "Session Management"),
+    "unsafe_upload": ("SEC-022", "CWE-434", "A04:2025", "Unsafe file upload", "Unrestricted Upload"),
+    "information_exposure": ("SEC-023", "CWE-200", "A02:2025", "Sensitive information exposure", "Sensitive Data Exposure"),
+    "security_headers": ("SEC-024", "CWE-693", "A02:2025", "Missing or insecure security headers", "Security Headers"),
+    "security_misconfiguration": ("SEC-025", "CWE-16", "A02:2025", "Security misconfiguration", "Security Misconfiguration"),
+    "unsafe_dependency": ("SEC-015", "CWE-1104", "A03:2025", "Known vulnerable dependency", "Unsafe Dependency"),
     "hardcoded_secret": ("SEC-001", "CWE-798", "A07:2021", "Hardcoded credential-like value", "Hardcoded Secret"),
     "eval": ("SEC-002", "CWE-95", "A03:2021", "Dynamic code execution", "Code Injection"),
     "exec": ("SEC-003", "CWE-95", "A03:2021", "Dynamic code execution", "Code Injection"),
@@ -40,6 +55,144 @@ RULE_METADATA = {
     "dangerous_dom": ("SEC-013", "CWE-79", "A03:2021", "Unsafe HTML assignment", "Cross-Site Scripting"),
     "child_process_shell": ("SEC-014", "CWE-78", "A03:2021", "Child-process command execution", "Command Injection"),
 }
+
+RULE_CATALOG = {
+    "SEC-001": {
+        "name": "Hardcoded Secret",
+        "description": "Credential-like source value is committed in source code.",
+        "owasp": "A02:2025",
+        "asvs": "V14.3.1",
+        "reference": "https://cwe.mitre.org/data/definitions/798.html",
+    },
+    "SEC-002": {
+        "name": "Dynamic Code Execution - eval",
+        "description": "Python eval executes dynamically supplied code.",
+        "owasp": "A05:2025",
+        "asvs": "V5.2.1",
+        "reference": "https://cwe.mitre.org/data/definitions/95.html",
+    },
+    "SEC-003": {
+        "name": "Dynamic Code Execution - exec",
+        "description": "Python exec executes dynamically supplied code.",
+        "owasp": "A05:2025",
+        "asvs": "V5.2.1",
+        "reference": "https://cwe.mitre.org/data/definitions/95.html",
+    },
+    "SEC-004": {
+        "name": "Shell Command Injection",
+        "description": "A subprocess may execute an attacker-controlled command through a shell.",
+        "owasp": "A05:2025",
+        "asvs": "V5.2.4",
+        "reference": "https://cwe.mitre.org/data/definitions/78.html",
+    },
+    "SEC-005": {
+        "name": "Unsafe Deserialization",
+        "description": "Object deserialization can instantiate attacker-controlled data structures.",
+        "owasp": "A08:2025",
+        "asvs": "V5.5.1",
+        "reference": "https://cwe.mitre.org/data/definitions/502.html",
+    },
+    "SEC-006": {
+        "name": "Weak Cryptography",
+        "description": "A weak cryptographic primitive or legacy hash is used.",
+        "owasp": "A04:2025",
+        "asvs": "V11.2.1",
+        "reference": "https://cwe.mitre.org/data/definitions/327.html",
+    },
+    "SEC-007": {
+        "name": "SQL Injection",
+        "description": "Untrusted input reaches a SQL execution sink through dynamic query construction.",
+        "owasp": "A05:2025",
+        "asvs": "V5.3.4",
+        "reference": "https://cwe.mitre.org/data/definitions/89.html",
+    },
+    "SEC-008": {
+        "name": "Cleartext HTTP",
+        "description": "Sensitive or external communication uses cleartext HTTP.",
+        "owasp": "A04:2025",
+        "asvs": "V9.1.1",
+        "reference": "https://cwe.mitre.org/data/definitions/319.html",
+    },
+    "SEC-009": {
+        "name": "Permissive CORS",
+        "description": "Cross-origin browser access is configured with a wildcard origin.",
+        "owasp": "A01:2025",
+        "asvs": "V4.2.1",
+        "reference": "https://cwe.mitre.org/data/definitions/942.html",
+    },
+    "SEC-010": {
+        "name": "Debug Mode Enabled",
+        "description": "Debug behavior is explicitly enabled in source.",
+        "owasp": "A02:2025",
+        "asvs": "V14.2.1",
+        "reference": "https://cwe.mitre.org/data/definitions/489.html",
+    },
+    "SEC-011": {
+        "name": "Unsafe File Permission",
+        "description": "Filesystem permissions are set broadly.",
+        "owasp": "A01:2025",
+        "asvs": "V12.1.1",
+        "reference": "https://cwe.mitre.org/data/definitions/732.html",
+    },
+    "SEC-013": {
+        "name": "Cross-Site Scripting Sink",
+        "description": "Untrusted HTML reaches a browser HTML parsing sink.",
+        "owasp": "A05:2025",
+        "asvs": "V5.3.3",
+        "reference": "https://cwe.mitre.org/data/definitions/79.html",
+    },
+    "SEC-014": {
+        "name": "Node.js Command Injection",
+        "description": "Untrusted input reaches shell command execution.",
+        "owasp": "A05:2025",
+        "asvs": "V5.2.4",
+        "reference": "https://cwe.mitre.org/data/definitions/78.html",
+    },
+    "SEC-015": {
+        "name": "Unsafe Dependency Version",
+        "description": "An installed package version matches an open-source vulnerability advisory.",
+        "owasp": "A03:2025",
+        "asvs": "V14.2.5",
+        "reference": "https://osv.dev/",
+    },
+    "SEC-016": {"name": "Server-Side Request Forgery", "description": "Untrusted input reaches a server-side outbound network request.", "owasp": "A10:2025", "asvs": "V12.6.1", "reference": "https://cwe.mitre.org/data/definitions/918.html"},
+    "SEC-017": {"name": "Path Traversal", "description": "Untrusted input reaches a filesystem path operation.", "owasp": "A01:2025", "asvs": "V12.3.1", "reference": "https://cwe.mitre.org/data/definitions/22.html"},
+    "SEC-018": {"name": "Broken Access Control", "description": "A protected route or resource operation lacks an identifiable authorization check.", "owasp": "A01:2025", "asvs": "V4.1.1", "reference": "https://cwe.mitre.org/data/definitions/284.html"},
+    "SEC-019": {"name": "Insecure Direct Object Reference", "description": "A caller-supplied object identifier reaches a record or file lookup without confirmed ownership enforcement.", "owasp": "A01:2025", "asvs": "V4.1.5", "reference": "https://cwe.mitre.org/data/definitions/639.html"},
+    "SEC-020": {"name": "Authentication Weakness", "description": "Authentication implementation uses a weak verification or session pattern.", "owasp": "A07:2025", "asvs": "V2.1.1", "reference": "https://cwe.mitre.org/data/definitions/287.html"},
+    "SEC-021": {"name": "Session Management Weakness", "description": "Session behavior appears to use insecure cookies or deterministic identifiers.", "owasp": "A07:2025", "asvs": "V3.2.1", "reference": "https://cwe.mitre.org/data/definitions/613.html"},
+    "SEC-022": {"name": "Unsafe File Upload", "description": "Uploaded content is accepted or persisted without sufficient validation context.", "owasp": "A04:2025", "asvs": "V12.1.2", "reference": "https://cwe.mitre.org/data/definitions/434.html"},
+    "SEC-023": {"name": "Sensitive Information Exposure", "description": "Sensitive values or verbose errors are exposed through source-visible responses or logs.", "owasp": "A02:2025", "asvs": "V13.1.3", "reference": "https://cwe.mitre.org/data/definitions/200.html"},
+    "SEC-024": {"name": "Missing or Insecure Security Headers", "description": "A web response omits or weakens security headers.", "owasp": "A02:2025", "asvs": "V14.4.1", "reference": "https://cwe.mitre.org/data/definitions/693.html"},
+    "SEC-025": {"name": "Security Misconfiguration", "description": "The source enables unsafe operational settings or fallback behavior.", "owasp": "A02:2025", "asvs": "V14.1.1", "reference": "https://cwe.mitre.org/data/definitions/16.html"},
+}
+
+def _corrected_code_for_rule(rule: str) -> str | None:
+    examples = {
+        "sql_concat": "cursor.execute(\"SELECT * FROM users WHERE id = %s\", (user_id,))",
+        "eval": "ast.literal_eval(user_input)  # only for literal Python values",
+        "exec": "Remove dynamic execution; use an explicit allow-listed operation.",
+        "shell_true": "subprocess.run(['git', 'status'], shell=False, check=True)",
+        "pickle": "Use json or a maintained, schema-validated serialization format.",
+        "dangerous_dom": "element.textContent = userSuppliedText",
+        "child_process_shell": "child_process.execFile('git', ['status'])",
+        "hardcoded_secret": "api_key = os.environ['API_KEY']",
+        "weak_crypto": "hashlib.sha256(data).digest()",
+        "permissive_cors": "cors({ origin: 'https://trusted.example' })",
+        "debug_true": "DEBUG = os.getenv('DEBUG', 'false').lower() == 'true'",
+        "unsafe_file": "os.chmod(path, 0o600)",
+        "ssrf": "validated_url = validate_and_resolve_server_url(user_url)\nresponse = httpx.get(validated_url)",
+        "path_traversal": "safe_path = (base_dir / filename).resolve(); safe_path.relative_to(base_dir.resolve())",
+        "broken_access_control": "Require the application authorization dependency before accessing the resource.",
+        "idor": "Select the record with both id and the authenticated owner's id.",
+        "auth_weakness": "Use a modern password hash such as Argon2id with a high work factor.",
+        "session_weakness": "Set Secure=True, HttpOnly=True, SameSite='lax', and rotate the session ID after login.",
+        "unsafe_upload": "Validate MIME type, extension allow-list, size, and store under a generated random name.",
+        "information_exposure": "Log an internal reference and return a sanitized generic error.",
+        "security_headers": "set CSP, HSTS, X-Content-Type-Options, Referrer-Policy and frame protection headers.",
+        "security_misconfiguration": "Disable debug and permissive fallbacks in production configuration.",
+    }
+    return examples.get(rule)
 
 RULES = tuple(RULE_METADATA)
 SOURCE_VARIABLE = re.compile(
@@ -59,6 +212,207 @@ JS_UNTRUSTED_SOURCE = re.compile(
     r"form[_$]?data|command|cmd)\b)",
     re.IGNORECASE,
 )
+
+
+def normalized_finding_fingerprint(
+    rule_id: str,
+    file_path: str,
+    line: int | None,
+    evidence: str,
+    column: int | None = None,
+) -> str:
+    normalized_path = "/".join(
+        part for part in str(file_path).replace("\\", "/").split("/") if part not in {"", "."}
+    ).casefold()
+    normalized_evidence = re.sub(r"\s+", " ", str(evidence).strip()).casefold()
+    normalized_evidence = re.sub(r"\b\d+\b", "#", normalized_evidence)
+    digest = hashlib.sha256(
+        f"{rule_id}|{normalized_path}|{line or 0}|{column or 0}|{normalized_evidence}".encode("utf-8")
+    ).hexdigest()
+    return digest
+
+
+def calculate_security_posture(
+    findings: list | None,
+    coverage_fraction: float | None,
+    resolved_count: int = 0,
+) -> tuple[float | None, float, dict[str, float], str]:
+    if findings is None or coverage_fraction is None:
+        return None, 0.0, {}, "Repository posture unavailable: security assessment data or coverage is missing."
+    coverage = max(0.0, min(1.0, float(coverage_fraction)))
+    weights = {
+        "critical": 10.0,
+        "high": 7.0,
+        "medium": 4.0,
+        "low": 1.0,
+        "informational": 0.0,
+    }
+    confidence_factors = {"high": 1.0, "confirmed": 1.0, "medium": 0.75, "low": 0.45}
+    risk = 0.0
+    severity_risk: dict[str, float] = {}
+    for finding in findings:
+        if hasattr(finding, "severity"):
+            severity = str(finding.severity).casefold()
+            confidence = str(finding.confidence).casefold()
+        else:
+            severity = str(finding.get("severity", "")).casefold()
+            confidence = str(finding.get("confidence", "")).casefold()
+        contribution = weights.get(severity, 0.0) * confidence_factors.get(confidence, 0.75)
+        risk += contribution
+        severity_risk[severity] = severity_risk.get(severity, 0.0) + contribution
+    risk = max(0.0, risk - min(risk, max(0, resolved_count) * 0.25))
+    posture = 10.0 * coverage * (1.0 / (1.0 + (risk / 25.0)))
+    posture = round(max(0.0, min(10.0, posture)), 1)
+    formula = (
+        "RepoMind posture = 10 x coverage x (1 / (1 + aggregate risk / 25)); "
+        "aggregate risk = sum(unique finding severity weight x confidence factor). "
+        "Weights: critical 10, high 7, medium 4, low 1, informational 0; "
+        "confidence factors: high/confirmed 1.00, medium 0.75, low 0.45."
+    )
+    return posture, risk, severity_risk, formula
+
+
+def consolidate_recommendations(findings: list[SecurityFinding]) -> list[dict[str, object]]:
+    grouped: dict[str, dict[str, object]] = {}
+    for finding in findings:
+        key = str(finding.rule_id or finding.rule)
+        if key not in grouped:
+            grouped[key] = {
+                "rule_id": key,
+                "title": finding.rule_name or finding.title,
+                "recommendation": finding.recommendation,
+                "locations": [],
+                "finding_count": 0,
+            }
+        location = finding.file
+        if finding.line is not None:
+            location += f":{finding.line}"
+            if finding.line_end is not None and finding.line_end != finding.line:
+                location += f"-{finding.line_end}"
+        locations = grouped[key]["locations"]
+        if location not in locations:
+            locations.append(location)
+        grouped[key]["finding_count"] = int(grouped[key]["finding_count"]) + 1
+    return sorted(grouped.values(), key=lambda item: str(item["rule_id"]))
+
+
+def normalize_security_presentation(
+    security_payload: dict | None,
+    coverage_payload: dict | None = None,
+) -> dict:
+    if not isinstance(security_payload, dict):
+        return {
+            "status": "unavailable",
+            "findings": [],
+            "total_findings": 0,
+            "critical_count": 0,
+            "high_count": 0,
+            "medium_count": 0,
+            "low_count": 0,
+            "informational_count": 0,
+            "security_risk_score": None,
+            "unique_finding_count": 0,
+            "assessment_coverage": None,
+            "consolidated_recommendations": [],
+            "summary": "Security assessment data is unavailable.",
+        }
+
+    presentation = dict(security_payload)
+    raw_findings = security_payload.get("findings")
+    raw_findings = raw_findings if isinstance(raw_findings, list) else []
+    unique_by_fingerprint: dict[str, dict] = {}
+    for finding in raw_findings:
+        if not isinstance(finding, dict):
+            continue
+        fingerprint = str(finding.get("fingerprint") or "")
+        if not fingerprint:
+            rule_id = str(finding.get("rule_id") or finding.get("rule") or "")
+            fingerprint = normalized_finding_fingerprint(
+                rule_id,
+                str(finding.get("file") or ""),
+                finding.get("line") if isinstance(finding.get("line"), int) else None,
+                str(finding.get("evidence") or ""),
+                finding.get("column") if isinstance(finding.get("column"), int) else None,
+            )
+        finding_copy = dict(finding)
+        finding_copy["fingerprint"] = fingerprint
+        unique_by_fingerprint[fingerprint] = finding_copy
+
+    unique_findings = list(unique_by_fingerprint.values())
+    counts = {
+        severity: sum(
+            str(finding.get("severity", "")).casefold() == severity
+            for finding in unique_findings
+        )
+        for severity in ("critical", "high", "medium", "low", "informational")
+    }
+    presentation["findings"] = unique_findings
+    presentation["total_findings"] = len(unique_findings)
+    presentation["critical_count"] = counts["critical"]
+    presentation["high_count"] = counts["high"]
+    presentation["medium_count"] = counts["medium"]
+    presentation["low_count"] = counts["low"]
+    presentation["informational_count"] = counts["informational"]
+    presentation["unique_finding_count"] = len(unique_findings)
+
+    assessment_coverage = security_payload.get("assessment_coverage")
+    if isinstance(assessment_coverage, (int, float)):
+        coverage_fraction = max(0.0, min(1.0, float(assessment_coverage)))
+    elif isinstance(coverage_payload, dict):
+        scanned = coverage_payload.get("files_security_scanned")
+        eligible = coverage_payload.get("eligible_source_files")
+        if not isinstance(scanned, int):
+            scanned = security_payload.get("files_scanned")
+        if isinstance(scanned, int) and isinstance(eligible, int) and eligible > 0:
+            coverage_fraction = max(0.0, min(1.0, scanned / eligible))
+        elif isinstance(scanned, int):
+            coverage_fraction = max(0.0, min(1.0, scanned / max(1, scanned)))
+        else:
+            coverage_fraction = None
+    else:
+        coverage_fraction = None
+    presentation["assessment_coverage"] = coverage_fraction
+
+    if security_payload.get("status") == "unavailable" or not unique_findings and coverage_fraction is None:
+        posture = None
+        formula = str(
+            security_payload.get("security_risk_formula")
+            or "Repository posture unavailable: security assessment data or coverage is missing."
+        )
+    else:
+        posture, _, _, formula = calculate_security_posture(
+            unique_findings,
+            coverage_fraction,
+        )
+    presentation["security_risk_score"] = posture
+    if "security_risk_formula" not in presentation or not posture is None:
+        presentation["security_risk_formula"] = formula if unique_findings or coverage_fraction is not None else (
+            "Repository posture unavailable: security assessment data or coverage is missing."
+        )
+
+    grouped: dict[str, dict[str, object]] = {}
+    for finding in unique_findings:
+        rule_id = str(finding.get("rule_id") or finding.get("rule") or "")
+        if rule_id not in grouped:
+            grouped[rule_id] = {
+                "rule_id": rule_id,
+                "title": finding.get("rule_name") or finding.get("title") or rule_id,
+                "recommendation": finding.get("recommendation") or "Review this security finding and apply the documented remediation.",
+                "locations": [],
+                "finding_count": 0,
+            }
+        location = str(finding.get("file") or "Unknown file")
+        line = finding.get("line")
+        if isinstance(line, int):
+            location += f":{line}"
+        if location not in grouped[rule_id]["locations"]:
+            grouped[rule_id]["locations"].append(location)
+        grouped[rule_id]["finding_count"] = int(grouped[rule_id]["finding_count"]) + 1
+    presentation["consolidated_recommendations"] = sorted(
+        grouped.values(),
+        key=lambda item: str(item["rule_id"]),
+    )
+    return presentation
 
 
 def _normalized_identifier(value: str) -> str:
@@ -99,6 +453,55 @@ def _redact_evidence(value: str) -> str:
     )
 
 
+_OSV_CACHE: dict[str, list[dict]] = {}
+
+
+def _dependency_queries(source_files: list[SourceFile]) -> list[tuple[SourceFile, int, str, str, str]]:
+    queries: list[tuple[SourceFile, int, str, str, str]] = []
+    for source_file in source_files:
+        path = source_file.path.casefold()
+        if path.endswith("requirements.txt") or path.endswith(".in"):
+            ecosystem = "PyPI"
+            for index, line in enumerate(source_file.content.splitlines(), 1):
+                match = re.match(r"\s*([A-Za-z0-9_.-]+)\s*(?:==|===)\s*([A-Za-z0-9_.!-]+)", line)
+                if match:
+                    queries.append((source_file, index, ecosystem, match.group(1), match.group(2)))
+        elif path.endswith("package.json"):
+            try:
+                package = json.loads(source_file.content)
+            except json.JSONDecodeError:
+                continue
+            dependencies = {
+                **package.get("dependencies", {}),
+                **package.get("devDependencies", {}),
+            }
+            for name, version in dependencies.items():
+                cleaned = re.sub(r"^[~^<>=*\s]+", "", str(version))
+                if cleaned and re.match(r"^\d", cleaned):
+                    line = source_file.content.find(str(name))
+                    line_number = source_file.content.count("\n", 0, max(line, 0)) + 1
+                    queries.append((source_file, line_number, "npm", str(name), cleaned))
+    return queries
+
+
+def _query_osv(ecosystem: str, package: str, version: str) -> list[dict]:
+    cache_key = f"{ecosystem}:{package}:{version}"
+    if cache_key in _OSV_CACHE:
+        return _OSV_CACHE[cache_key]
+    try:
+        response = httpx.post(
+            "https://api.osv.dev/v1/query",
+            json={"version": version, "package": {"name": package, "ecosystem": ecosystem}},
+            timeout=4.0,
+        )
+        response.raise_for_status()
+        vulns = response.json().get("vulns", [])
+    except (httpx.HTTPError, json.JSONDecodeError, ValueError):
+        vulns = []
+    _OSV_CACHE[cache_key] = vulns
+    return vulns
+
+
 def _dotted_name(node: ast.AST) -> str:
     if isinstance(node, ast.Name):
         return node.id
@@ -133,6 +536,7 @@ class SecurityAnalyzer:
     rules = RULES
 
     def analyze(self, source_files: list[SourceFile]) -> SecurityAnalysis:
+        scan_started = time.monotonic()
         findings: list[SecurityFinding] = []
         seen: set[tuple[str, int, str, int | None, str]] = set()
         triggered: set[str] = set()
@@ -154,6 +558,10 @@ class SecurityAnalyzer:
             column: int | None = None,
             evidence: str | None = None,
             detection_method: str,
+            cvss: dict[str, object] | None = None,
+            advisory: dict[str, object] | None = None,
+            untrusted_source: str | None = None,
+            vulnerable_sink: str | None = None,
         ) -> None:
             source_lines = source_file.content.splitlines()
             end = max(line, line_end or line)
@@ -161,23 +569,32 @@ class SecurityAnalyzer:
             if actual_evidence is None and 1 <= line <= len(source_lines):
                 actual_evidence = "\n".join(source_lines[line - 1:min(end, line + 4)])
             actual_evidence = _redact_evidence((actual_evidence or "").strip())
-            dedup_key = (
+            rule_id, cwe, owasp, _, category = RULE_METADATA[rule]
+            fingerprint = normalized_finding_fingerprint(
+                rule_id,
                 source_file.path,
                 line,
-                rule,
-                column,
                 actual_evidence,
+                column,
             )
+            dedup_key = (rule_id, source_file.path.replace("\\", "/").casefold(), line, column, fingerprint)
             if dedup_key in seen:
                 return
             seen.add(dedup_key)
-
-            rule_id, cwe, owasp, _, category = RULE_METADATA[rule]
-            finding_digest = hashlib.sha256(
-                f"{rule}:{source_file.path}:{line}:{end}:{column}:{actual_evidence}".encode()
-            ).hexdigest()[:20]
+            catalog = RULE_CATALOG.get(rule_id, {})
+            confidence_score = {"high": 90, "medium": 70, "low": 45}.get(confidence, 50)
+            severity_points = {"critical": 10, "high": 8, "medium": 5, "low": 2, "informational": 1}.get(severity, 1)
+            taint_bonus = 2.0 if "taint" in detection_method or "ast" in detection_method else 0.0
+            evidence_bonus = 1.0 if actual_evidence else 0.0
+            repo_risk = round(
+                min(10.0, (severity_points * 0.55) + taint_bonus + evidence_bonus + (confidence_score / 100.0)),
+                1,
+            )
+            status_label = "confirmed" if confidence == "high" and actual_evidence else "potential"
+            if severity == "informational":
+                status_label = "informational"
             findings.append(SecurityFinding(
-                id=f"security-{finding_digest}",
+                id=f"security-{fingerprint[:20]}",
                 rule=rule,
                 severity=severity,
                 category=category,
@@ -194,11 +611,50 @@ class SecurityAnalyzer:
                 confidence=confidence,
                 rule_id=rule_id,
                 cwe=cwe,
-                owasp=owasp,
+                owasp=catalog.get("owasp") or owasp,
                 detection_method=detection_method,
                 false_positive_cases=[
                     "Static analysis cannot establish every trust boundary; verify the data source and deployment context."
                 ],
+                rule_name=catalog.get("name"),
+                rule_description=catalog.get("description"),
+                rule_version="2025.1",
+                asvs=catalog.get("asvs"),
+                cwe_description=f"{cwe} mapping identifies the weakness category; exact exploitability must be verified.",
+                owasp_name=catalog.get("owasp") or owasp,
+                status_label=status_label,
+                severity_rationale=f"{severity.title()} based on the rule's sink, attack reachability, and potential impact; not an official CVSS score.",
+                confidence_score=confidence_score,
+                confidence_rationale=f"{confidence.title()} confidence: extracted source evidence was available and the detector identified a matching sink; runtime reachability may remain unverified.",
+                repo_risk_score=repo_risk,
+                repo_risk_factors={
+                    "severity": round(severity_points * 0.55, 2),
+                    "taint_or_ast": taint_bonus,
+                    "source_evidence": evidence_bonus,
+                    "confidence": round(confidence_score / 100.0, 2),
+                },
+                corrected_code=_corrected_code_for_rule(rule),
+                references=[
+                    "https://owasp.org/Top10/",
+                    "https://owasp.org/www-project-application-security-verification-standard/",
+                    "https://cwe.mitre.org/",
+                    catalog.get("reference"),
+                ] if catalog.get("reference") else [
+                    "https://owasp.org/Top10/",
+                    "https://owasp.org/www-project-application-security-verification-standard/",
+                    "https://cwe.mitre.org/",
+                ],
+                vulnerability_path=[
+                    "Repository source",
+                    actual_evidence.splitlines()[0][:160] if actual_evidence else "Evidence unavailable",
+                    title,
+                ],
+                cvss=cvss,
+                advisory=advisory,
+                untrusted_source=untrusted_source,
+                vulnerable_sink=vulnerable_sink,
+                fingerprint=fingerprint,
+                finding_group_id=f"{rule_id}:{source_file.path.replace(chr(92), '/').casefold()}",
             ))
             triggered.add(rule)
 
@@ -217,6 +673,8 @@ class SecurityAnalyzer:
             line: int | None = None,
             line_end: int | None = None,
             column: int | None = None,
+            untrusted_source: str | None = None,
+            vulnerable_sink: str | None = None,
         ) -> None:
             add(
                 source_file,
@@ -232,6 +690,8 @@ class SecurityAnalyzer:
                 column=column if column is not None else getattr(node, "col_offset", 0) + 1,
                 evidence=evidence,
                 detection_method="python_ast",
+                untrusted_source=untrusted_source,
+                vulnerable_sink=vulnerable_sink,
             )
 
         files_scanned = 0
@@ -251,6 +711,118 @@ class SecurityAnalyzer:
             else:
                 self._analyze_javascript(source_file, add)
 
+            combined = source_file.content.lower()
+            web_framework = (
+                "fastapi" in combined
+                or "flask" in combined
+                or "django" in combined
+                or "express()" in combined
+                or "from \"express\"" in combined
+            )
+            if web_framework:
+                if "securityheadersmiddleware" in combined or "helmet" in combined or "csp" in combined:
+                    continue
+                header_markers = (
+                    "content-security-policy",
+                    "strict-transport-security",
+                    "x-content-type-options",
+                )
+                missing_headers = [header for header in header_markers if header not in combined]
+                if missing_headers:
+                    line = next(
+                        (
+                            index
+                            for index, source_line in enumerate(source_file.content.splitlines(), 1)
+                            if "fastapi" in source_line.lower()
+                            or "flask" in source_line.lower()
+                            or "express" in source_line.lower()
+                        ),
+                        1,
+                    )
+                    add(
+                        source_file,
+                        line,
+                        "security_headers",
+                        "medium",
+                        "medium",
+                        "Potential missing security headers",
+                        "A recognized web application context does not contain explicit configuration for "
+                        + ", ".join(missing_headers[:3])
+                        + "; framework defaults or middleware elsewhere may provide them.",
+                        "Configure CSP, HSTS, X-Content-Type-Options and frame protection using application middleware or platform headers.",
+                        "The response may permit script injection, MIME sniffing, downgrade, or framing behavior.",
+                        evidence="\n".join(source_file.content.splitlines()[max(0, line - 1):line]),
+                        detection_method="framework_context_scan",
+                    )
+
+        dependency_queries = _dependency_queries(source_files)
+        for source_file, line, ecosystem, package, version in dependency_queries:
+            for advisory in _query_osv(ecosystem, package, version):
+                identifiers = [item for item in advisory.get("aliases", []) if item.startswith(("CVE-", "GHSA-"))]
+                primary_id = identifiers[0] if identifiers else advisory.get("id", "OSV advisory")
+                summary = advisory.get("summary") or advisory.get("details") or "Known vulnerable dependency"
+                severity_text = str(advisory.get("database_specific", {}).get("severity", "medium")).lower()
+                advisory_severity = severity_text if severity_text in {"critical", "high", "medium", "low"} else "medium"
+                affected_ranges = [
+                    affected.get("introduced", "")
+                    for affected in advisory.get("affected", [])
+                    if isinstance(affected, dict)
+                ]
+                fixed_versions: list[str] = []
+                for affected in advisory.get("affected", []):
+                    for range_item in affected.get("ranges", []) if isinstance(affected, dict) else []:
+                        for event in range_item.get("events", []):
+                            if "fixed" in event:
+                                fixed_versions.append(event["fixed"])
+                cvss_vectors = [
+                    severity_item.get("score")
+                    for severity_item in advisory.get("severity", [])
+                    if isinstance(severity_item, dict)
+                    and str(severity_item.get("type", "")).upper().startswith("CVSS")
+                ]
+                cvss = (
+                    {
+                        "score": None,
+                        "version": "OSV CVSS vector",
+                        "vector": cvss_vectors[0],
+                    }
+                    if cvss_vectors
+                    else None
+                )
+                references = [
+                    reference.get("url")
+                    for reference in advisory.get("references", [])
+                    if isinstance(reference, dict) and reference.get("url")
+                ]
+                evidence = "\n".join(source_file.content.splitlines()[max(0, line - 1):line])
+                add(
+                    source_file,
+                    line,
+                    "unsafe_dependency",
+                    advisory_severity,
+                    "high",
+                    f"Known vulnerability in {package}",
+                    f"{primary_id}: {summary}",
+                    f"Upgrade {package} to a fixed version; first verified fixed versions: {', '.join(dict.fromkeys(fixed_versions)) or 'unknown'}.",
+                    "The installed package version matched an advisory record and may expose the application to the vulnerability.",
+                    evidence=evidence,
+                    detection_method="osv_dependency_query",
+                    cvss=cvss,
+                    advisory={
+                        "identifier": primary_id,
+                        "osv_id": advisory.get("id"),
+                        "package": package,
+                        "ecosystem": ecosystem,
+                        "installed_version": version,
+                        "fixed_versions": fixed_versions,
+                        "published": advisory.get("published"),
+                        "modified": advisory.get("modified"),
+                        "source": "OSV.dev",
+                        "references": references,
+                    },
+                    vulnerable_sink=f"{ecosystem} package {package}",
+                )
+
         counts = {
             severity: sum(finding.severity == severity for finding in findings)
             for severity in ("critical", "high", "medium", "low", "informational")
@@ -260,6 +832,17 @@ class SecurityAnalyzer:
         summary = (
             "Static heuristic analysis; findings are indicators for review, not proof of exploitability or security."
         )
+        coverage_denominator = files_scanned + files_skipped + parse_failed
+        assessment_coverage = (
+            round(files_scanned / coverage_denominator, 3)
+            if coverage_denominator > 0
+            else None
+        )
+        posture, aggregate_risk, risk_factors, posture_formula = calculate_security_posture(
+            findings,
+            assessment_coverage,
+        )
+        consolidated_recommendations = consolidate_recommendations(findings)
         return SecurityAnalysis(
             status=status,
             summary=summary,
@@ -282,6 +865,14 @@ class SecurityAnalyzer:
                 "Only Python, JavaScript, and TypeScript source files are supported by these rules; unsupported languages are skipped.",
                 "Static source analysis does not verify runtime controls, deployment configuration, or whether a reported secret is still valid.",
             ],
+            rule_catalog_version="repomind-security-rules-2025.1",
+            security_risk_score=posture,
+            security_risk_formula=posture_formula,
+            security_risk_factors={**risk_factors, "aggregate_risk": round(aggregate_risk, 2)},
+            unique_finding_count=len(findings),
+            assessment_coverage=assessment_coverage,
+            consolidated_recommendations=consolidated_recommendations,
+            scan_duration_seconds=round(time.monotonic() - scan_started, 3),
         )
 
     def _analyze_javascript(
@@ -335,6 +926,90 @@ class SecurityAnalyzer:
                 evidence=evidence,
                 detection_method="javascript_lexical_heuristic",
             )
+
+        network_sink = re.compile(r"\b(?:fetch|axios(?:\.(?:get|post|put|delete))?|http(?:s)?\.request)\s*\(")
+        for match in network_sink.finditer(code):
+            args, end = _extract_js_call_arguments(content, content.find("(", match.start()))
+            if args and _js_value_may_be_untrusted(args[0], tainted_variables):
+                report(
+                    match.start(), "ssrf", "high", "medium",
+                    "Potential server-side request forgery",
+                    "Caller-controlled data reaches a server-side outbound network sink.",
+                    "Allow-list destinations and schemes, block private ranges, and validate redirects.",
+                    "The server may make attacker-selected requests.",
+                    end_index=end,
+                )
+
+        filesystem_sink = re.compile(r"\b(?:readFile|readFileSync|writeFile|writeFileSync|sendFile)\s*\(")
+        for match in filesystem_sink.finditer(code):
+            args, end = _extract_js_call_arguments(content, content.find("(", match.start()))
+            if args and _js_value_may_be_untrusted(args[0], tainted_variables):
+                rule = "unsafe_upload" if re.search(r"\bupload\b|multer|formidable", content[:match.start()], re.I) else "path_traversal"
+                report(
+                    match.start(), rule, "high", "medium",
+                    "Potential unsafe file operation" if rule == "unsafe_upload" else "Potential path traversal",
+                    "Caller-controlled data reaches a filesystem operation.",
+                    "Validate and canonicalize paths or uploaded names and enforce an approved base directory.",
+                    "An attacker may access or overwrite unintended files.",
+                    end_index=end,
+                )
+
+        for match in re.finditer(r"\b(?:setHeader|header)\s*\(\s*(['\"])([^'\"]+)\1\s*,", content, re.I):
+            header = match.group(2).lower()
+            if header in {"x-powered-by", "server"}:
+                report(
+                    match.start(), "security_misconfiguration", "low", "medium",
+                    "Potential sensitive server header exposure",
+                    "The response or framework exposes server implementation information.",
+                    "Remove server banner and framework-version response headers.",
+                    "Implementation details can assist targeted attacks.",
+                )
+
+        for match in re.finditer(r"\b(?:setCookie|cookie)\s*\(", content, re.I):
+            args, end = _extract_js_call_arguments(content, content.find("(", match.start()))
+            config = " ".join(args)
+            if not re.search(r"\b(?:secure|httpOnly)\s*[:=]\s*true\b", config, re.I):
+                report(
+                    match.start(), "session_weakness", "medium", "medium",
+                    "Potential insecure session cookie",
+                    "Cookie configuration does not show Secure and HttpOnly protections.",
+                    "Set Secure=true and httpOnly=true, plus an appropriate SameSite policy.",
+                    "The session cookie may be sent insecurely or exposed to scripts.",
+                    end_index=end,
+                )
+
+        for match in re.finditer(r"\b(?:multer|formidable|upload)\b", content, re.I):
+            if re.search(r"\.(?:originalname|name)\b", content[max(0, match.start()-200):match.end()+300], re.I):
+                report(
+                    match.start(), "unsafe_upload", "high", "medium",
+                    "Potential unsafe upload filename handling",
+                    "Upload metadata or a caller-controlled filename is used in file handling code.",
+                    "Generate a server-side name and validate type, size and extension.",
+                    "A malicious upload may overwrite files or execute unsafe content.",
+                )
+
+        for match in re.finditer(r"\b(?:console\.(?:log|debug)|logger\.(?:debug|info))\s*\(", content, re.I):
+            args, end = _extract_js_call_arguments(content, content.find("(", match.start()))
+            if args and re.search(r"password|passwd|secret|token|authorization", args[0], re.I):
+                report(
+                    match.start(), "information_exposure", "medium", "high",
+                    "Potential credential logging",
+                    "A credential-like value appears to reach application logging.",
+                    "Remove credentials and secrets from logs and emit a non-sensitive reference.",
+                    "Secrets may be disclosed to log readers or log aggregation systems.",
+                    end_index=end,
+                )
+
+        combined_lower = content.lower()
+        if re.search(r"\b(?:express|fastify|koa)\b", combined_lower):
+            if not re.search(r"(?:helmet|content-security-policy|strict-transport-security|x-content-type-options)", combined_lower):
+                report(
+                    0, "security_headers", "medium", "low",
+                    "Potential missing security response headers",
+                    "A web framework is present but no security-header middleware or equivalent header configuration was found.",
+                    "Add Helmet or equivalent CSP, HSTS, MIME-sniffing and frame protection headers.",
+                    "Browser protections may be missing or weaker than intended.",
+                )
 
         for match in re.finditer(r"(?<![\w$.])eval\s*\(", code):
             args, end = _extract_js_call_arguments(content, match.end() - 1)
@@ -576,6 +1251,31 @@ class _PythonSecurityVisitor(ast.NodeVisitor):
             for name in parameter_names
             if _is_source_variable(name)
         }
+        route_decorator = any(
+            _dotted_name(decorator.func if isinstance(decorator, ast.Call) else decorator).lower().endswith(
+                ("route", "get", "post", "put", "delete", "patch")
+            )
+            for decorator in node.decorator_list
+        )
+        auth_dependency = any(
+            "auth" in argument.arg.lower() or "current_user" in argument.arg.lower()
+            for argument in list(node.args.posonlyargs) + list(node.args.args) + list(node.args.kwonlyargs)
+        )
+        mutating_sink = any(
+            isinstance(statement, ast.Call)
+            and _dotted_name(statement.func).lower().rsplit(".", 1)[-1]
+            in {"delete", "update", "execute", "commit", "save"}
+            for statement in ast.walk(node)
+        )
+        if route_decorator and mutating_sink and not auth_dependency:
+            self.report(
+                self.source_file, node, "broken_access_control", "high", "medium",
+                "Potential missing authorization context",
+                "A route with mutating operations has no recognizable authenticated-user or authorization parameter.",
+                "Require a server-side authorization dependency or role check before the mutation.",
+                "The operation may be reachable without the intended authorization context.",
+                evidence=_source_lines(self.lines, node.lineno, node.end_lineno or node.lineno),
+            )
         visitor = _PythonSecurityVisitor(
             self.source_file,
             self.report,
@@ -607,6 +1307,100 @@ class _PythonSecurityVisitor(ast.NodeVisitor):
     def visit_Call(self, node: ast.Call) -> None:
         call_name = _dotted_name(node.func)
         leaf = call_name.rsplit(".", 1)[-1]
+
+        if leaf in {"set_cookie", "setcookie"}:
+            cookie_keywords = {keyword.arg for keyword in node.keywords}
+            if "secure" not in cookie_keywords or "httponly" not in cookie_keywords:
+                self.report(
+                    self.source_file, node, "session_weakness", "medium", "high",
+                    "Potential insecure session cookie",
+                    "A cookie is set without one or more of Secure or HttpOnly options.",
+                    "Set Secure=True, HttpOnly=True and an appropriate SameSite policy.",
+                    "The cookie may be exposed through script or insecure transport.",
+                    evidence=_source_lines(self.lines, node.lineno, node.end_lineno or node.lineno),
+                )
+
+        if leaf in {"save", "save_as", "write", "savefile"} and node.args:
+            taint = self._taint_confidence(node.args[0])
+            if taint:
+                self.report(
+                    self.source_file, node, "unsafe_upload", "high", taint,
+                    "Potential unsafe file upload",
+                    "Caller-controlled or uploaded content reaches a file persistence operation.",
+                    "Validate size and type, reject dangerous names, and store under a generated name outside executable directories.",
+                    "The upload may enable executable content or overwrite an unintended file.",
+                    evidence=_source_lines(self.lines, node.lineno, node.end_lineno or node.lineno),
+                    untrusted_source="uploaded or caller-controlled file",
+                    vulnerable_sink=call_name,
+                )
+
+        if leaf in {"print", "log", "debug", "info", "exception", "error"}:
+            if any(_is_python_input_source(arg) or any(_is_secret_name(name.id) for name in ast.walk(arg) if isinstance(name, ast.Name)) for arg in node.args):
+                self.report(
+                    self.source_file, node, "information_exposure", "medium", "medium",
+                    "Potential sensitive information exposure",
+                    "Request-controlled or credential-like values may be passed to logging or output.",
+                    "Log sanitized identifiers and avoid credentials, secrets, tokens, and raw stack data.",
+                    "Sensitive application data may be disclosed to logs or users.",
+                    evidence=_source_lines(self.lines, node.lineno, node.end_lineno or node.lineno),
+                )
+
+        if node.args:
+            first_arg = node.args[0]
+            taint = self._taint_confidence(first_arg)
+            if taint and leaf in {"get", "post", "put", "delete", "request", "urlopen", "get_object"}:
+                if leaf in {"get", "post", "put", "delete", "request", "urlopen"}:
+                    self.report(
+                        self.source_file, node, "ssrf", "high", taint,
+                        "Potential server-side request forgery",
+                        "Caller-controlled data reaches a server-side outbound network request.",
+                        "Allow-list destination hosts and schemes, resolve DNS, block private/link-local ranges, and validate redirects.",
+                        "The server may make attacker-selected internal or external requests.",
+                        evidence=_source_lines(self.lines, node.lineno, node.end_lineno or node.lineno),
+                        untrusted_source="request-controlled value",
+                        vulnerable_sink=call_name,
+                    )
+
+            if taint and leaf in {"open", "send_file", "send_from_directory", "get_file", "read_text", "read_bytes"}:
+                self.report(
+                    self.source_file, node, "path_traversal", "high", taint,
+                    "Potential path traversal",
+                    "Caller-controlled data reaches a filesystem path operation.",
+                    "Resolve the path, enforce it remains below an approved base directory, and reject traversal segments.",
+                    "An attacker may read or write files outside the intended directory.",
+                    evidence=_source_lines(self.lines, node.lineno, node.end_lineno or node.lineno),
+                    untrusted_source="request-controlled value",
+                    vulnerable_sink=call_name,
+                )
+
+            if taint and leaf in {"get", "find", "filter", "find_one", "execute", "raw"}:
+                names = ", ".join(item.id for item in ast.walk(first_arg) if isinstance(item, ast.Name))
+                if re.search(r"\b(id|user|account|document|order|record)\b", names, re.IGNORECASE):
+                    self.report(
+                        self.source_file, node, "idor", "high", taint,
+                        "Potential insecure direct object reference",
+                        "A caller-controlled identifier reaches a record or object lookup.",
+                        "Authorize the authenticated principal against the record owner or required role before returning or modifying it.",
+                        "One user may access or modify another user's object.",
+                        evidence=_source_lines(self.lines, node.lineno, node.end_lineno or node.lineno),
+                        untrusted_source="caller-controlled object identifier",
+                        vulnerable_sink=call_name,
+                    )
+
+        if leaf == "filter":
+            for keyword in node.keywords:
+                taint = self._taint_confidence(keyword.value)
+                if taint and keyword.arg and re.search(r"\b(id|user_id|account_id|record_id)\b", keyword.arg, re.I):
+                    self.report(
+                        self.source_file, node, "idor", "high", taint,
+                        "Potential insecure direct object reference",
+                        "A caller-controlled identifier is used in a record lookup.",
+                        "Authorize the authenticated principal against the record owner or required role.",
+                        "One user may access or modify another user's object.",
+                        evidence=_source_lines(self.lines, node.lineno, node.end_lineno or node.lineno),
+                        untrusted_source="caller-controlled object identifier",
+                        vulnerable_sink=call_name,
+                    )
 
         if isinstance(node.func, ast.Name) and node.func.id in {"eval", "exec"} and node.args:
             code_arg = node.args[0]
@@ -747,6 +1541,21 @@ class _PythonSecurityVisitor(ast.NodeVisitor):
             name for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
             for name in _assignment_target_names(target)
         ]
+        if any("password" in name.lower() for name in names) and isinstance(value, ast.Call):
+            weak_hash = any(
+                isinstance(item, ast.Call)
+                and _dotted_name(item.func).lower().rsplit(".", 1)[-1] in {"md5", "sha1"}
+                for item in ast.walk(value)
+            )
+            if weak_hash:
+                self.report(
+                    self.source_file, node, "auth_weakness", "high", "medium",
+                    "Potential weak password hashing",
+                    "A password-related value appears to use a fast or collision-prone hash.",
+                    "Use Argon2id or a similarly purpose-built adaptive password hashing algorithm.",
+                    "Passwords protected by weak hashes may be recovered through offline cracking.",
+                    evidence=_source_lines(self.lines, node.lineno, node.end_lineno or node.lineno),
+                )
         if isinstance(value, ast.Constant) and isinstance(value.value, str):
             candidates = names
             if not any(_is_secret_name(name) for name in candidates) or _is_placeholder(value.value):
