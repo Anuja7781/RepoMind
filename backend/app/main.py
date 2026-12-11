@@ -14,6 +14,7 @@ from app.routers.analysis import router as analysis_router
 from app.routers.analysis_transfer import router as analysis_transfer_router
 from app.routers.architecture_drift import router as architecture_drift_router
 from app.routers.database_graph import router as database_graph_router
+from app.routers.rag import router as rag_router
 from app.routers.impact import router as impact_router
 from app.routers.auth import router as auth_router
 from app.services.auth import get_authenticated_user, require_csrf
@@ -138,6 +139,7 @@ def create_app(
     application.include_router(architecture_drift_router)
     application.include_router(impact_router)
     application.include_router(database_graph_router)
+    application.include_router(rag_router)
     application.include_router(auth_router)
     application.include_router(dashboard_router)
 

@@ -28,6 +28,7 @@ vi.mock("./SecurityPanel", () => ({ default: () => <div>Security panel</div> }))
 vi.mock("./MetricsPanel", () => ({ default: () => <div>Metrics panel</div> }))
 vi.mock("./DocumentationPanel", () => ({ default: () => <div>Documentation panel</div> }))
 vi.mock("./AIInsights", () => ({ default: () => <div>AI insights panel</div> }))
+vi.mock("./RepositoryChat", () => ({ default: () => <div>Repository chat panel</div> }))
 
 function repository(): RepositoryAnalysis {
   return {
@@ -144,6 +145,7 @@ describe("Repository Analyzer result navigation", () => {
       "Bug Prediction",
       "Documentation",
       "AI Insights",
+      "Repository Chat",
     ]) {
       expect(buttons.some(button => button.textContent?.trim() === label)).toBe(true)
     }
@@ -161,5 +163,19 @@ describe("Repository Analyzer result navigation", () => {
     })
     expect(container.textContent).toContain("Knowledge graph panel")
     expect(container.querySelector('[data-testid="database-graph-panel"]')).toBeNull()
+
+    await act(async () => {
+      [...(container?.querySelectorAll("button") ?? [])]
+        .find(button => button.textContent?.trim() === "Repository Chat")
+        ?.click()
+    })
+    expect(container.textContent).toContain("Repository chat panel")
+
+    await act(async () => {
+      [...(container?.querySelectorAll("button") ?? [])]
+        .find(button => button.textContent?.trim() === "AI Insights")
+        ?.click()
+    })
+    expect(container.textContent).toContain("AI insights panel")
   })
 })

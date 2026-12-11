@@ -44,6 +44,8 @@ SOURCE_FILE_EXTENSIONS = {
 MAX_SOURCE_FILE_BYTES = 1_000_000
 MAX_ENCODED_CONTENT_CHARS = 2_000_000
 MAX_REPOSITORY_TREE_ITEMS = 10_000
+MAX_RAG_DOCUMENTATION_FILES = 40
+MAX_RAG_DOCUMENTATION_BYTES = 500_000
 RUNTIME_CONFIG_FILENAMES = {
     "dockerfile",
     "procfile",
@@ -1012,6 +1014,97 @@ class GitHubService:
             )
 
         return config_files
+
+    async def fetch_documentation_files(
+        self,
+        analysis: RepositoryAnalysis,
+    ) -> tuple[list[SourceFile], list[str]]:
+        """Fetch bounded documentation at the analyzed commit for explicit RAG indexing."""
+        owner, repository = self._repository_parts(
+            analysis.normalized_repository_url
+            or f"https://github.com/{analysis.owner}/{analysis.name}"
+        )
+        endpoint = f"{self.api_base_url}/repos/{owner}/{repository}"
+        commit_sha = analysis.coverage.commit_id
+        if not commit_sha:
+            return [], ["documentation_commit_unavailable"]
+
+        candidates = [
+            item
+            for item in analysis.structure
+            if item.type == "blob"
+            and PurePosixPath(item.path).suffix.casefold()
+            in {".md", ".mdx", ".rst", ".adoc"}
+            and not self._is_excluded_source_path(item.path)
+        ][:MAX_RAG_DOCUMENTATION_FILES]
+        if not candidates:
+            return [], []
+
+        files: list[SourceFile] = []
+        failures: list[str] = []
+        try:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(10.0),
+                headers={
+                    "Accept": "application/vnd.github+json",
+                    "Authorization": f"Bearer {get_github_token()}",
+                },
+            ) as client:
+                for item in candidates:
+                    if (item.size or 0) > MAX_RAG_DOCUMENTATION_BYTES:
+                        failures.append("documentation_file_too_large")
+                        continue
+                    response = await client.get(
+                        f"{endpoint}/contents/{quote(item.path, safe='')}",
+                        params={"ref": commit_sha},
+                    )
+                    if response.status_code in {403, 429}:
+                        failures.append("documentation_rate_limited")
+                        continue
+                    if response.status_code == 404:
+                        failures.append("documentation_file_unavailable")
+                        continue
+                    response.raise_for_status()
+                    try:
+                        payload = response.json()
+                    except ValueError:
+                        failures.append("documentation_payload_invalid")
+                        continue
+                    if (
+                        not isinstance(payload, dict)
+                        or payload.get("type") != "file"
+                        or payload.get("encoding") != "base64"
+                        or not isinstance(payload.get("content"), str)
+                    ):
+                        failures.append("documentation_payload_invalid")
+                        continue
+                    encoded = "".join(payload["content"].split())
+                    if len(encoded) > MAX_ENCODED_CONTENT_CHARS:
+                        failures.append("documentation_file_too_large")
+                        continue
+                    try:
+                        content = base64.b64decode(encoded, validate=True).decode(
+                            "utf-8",
+                            errors="replace",
+                        )
+                    except (binascii.Error, ValueError):
+                        failures.append("documentation_decode_failed")
+                        continue
+                    if len(content.encode("utf-8")) > MAX_RAG_DOCUMENTATION_BYTES or "\x00" in content:
+                        failures.append("documentation_file_invalid")
+                        continue
+                    files.append(
+                        SourceFile(
+                            path=item.path,
+                            language="markdown",
+                            content=content,
+                        )
+                    )
+        except ConfigurationError:
+            raise
+        except httpx.HTTPError as error:
+            raise GitHubAPIError("Documentation could not be retrieved from GitHub.") from error
+        return files, sorted(set(failures))
 
     @staticmethod
     def _source_language(path: str) -> str | None:

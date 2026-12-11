@@ -15,6 +15,7 @@ import DocumentationPanel from "./DocumentationPanel"
 import AIInsights from "./AIInsights"
 
 const DatabaseGraph = lazy(() => import("./DatabaseGraph"))
+const RepositoryChat = lazy(() => import("./RepositoryChat"))
 
 // ─── Analysis Input ──────────────────────────────────────────────────────────
 function AnalysisInput({ repoUrl, setRepoUrl, onStart, submitLabel }: {
@@ -316,6 +317,7 @@ const RESULT_TABS = [
   { id: "bugs",          label: "Bug Prediction" },
   { id: "docs",          label: "Documentation" },
   { id: "assistant",     label: "AI Insights" },
+  { id: "repository-chat", label: "Repository Chat" },
 ]
 
 function ResultsView({ result, onReset }: {
@@ -323,6 +325,7 @@ function ResultsView({ result, onReset }: {
   onReset: () => void
 }) {
   const [tab, setTab] = useState("overview")
+  const [chatVisited, setChatVisited] = useState(false)
   const { repository } = result
   const primaryLanguage = Object.entries(repository.languages).sort(([, a], [, b]) => b - a)[0]?.[0] ?? "Unknown"
   const fullName = `${repository.owner}/${repository.name}`
@@ -359,7 +362,10 @@ function ResultsView({ result, onReset }: {
         {RESULT_TABS.map(t => (
           <button
             key={t.id}
-            onClick={() => setTab(t.id)}
+            onClick={() => {
+              setTab(t.id)
+              if (t.id === "repository-chat") setChatVisited(true)
+            }}
             className={`px-4 py-2 rounded-lg text-xs font-medium whitespace-nowrap transition-all ${
               tab === t.id ? "bg-violet-600/30 text-violet-300 border border-violet-500/30" : "text-gray-500 hover:text-gray-300"
             }`}
@@ -371,7 +377,7 @@ function ResultsView({ result, onReset }: {
 
       {/* Tab content */}
       <AnimatePresence mode="wait">
-        <motion.div
+        {tab !== "repository-chat" && <motion.div
           key={tab}
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
@@ -447,8 +453,18 @@ function ResultsView({ result, onReset }: {
           {tab === "bugs"         && <div className="glass rounded-2xl p-6"><BugPredictionTab bugRisk={repository.bug_risk_analysis} /></div>}
           {tab === "docs"         && <div className="glass rounded-2xl p-6"><DocumentationPanel analysis={repository.documentation_analysis} /></div>}
           {tab === "assistant"    && <div className="glass rounded-2xl p-6"><AIInsights repository={repository} /></div>}
-        </motion.div>
+        </motion.div>}
       </AnimatePresence>
+      {chatVisited && (
+        <div className={tab === "repository-chat" ? "" : "hidden"}>
+          <Suspense fallback={<div className="rounded-xl border border-white/[0.06] bg-[#07070e] p-6 text-center text-xs text-gray-500" role="status">Loading Repository Chat…</div>}>
+            <RepositoryChat
+              key={`${repository.analysis_id ?? ""}:${repository.coverage?.commit_id ?? ""}`}
+              repository={repository}
+            />
+          </Suspense>
+        </div>
+      )}
     </motion.div>
   )
 }

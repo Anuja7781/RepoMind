@@ -212,3 +212,65 @@ class AuthSession(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class RagIndex(Base):
+    __tablename__ = "rag_indexes"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "repository_id",
+            "commit_sha",
+            "embedding_model",
+            name="uq_rag_index_user_repository_commit_model",
+        ),
+        Index(
+            "ix_rag_index_user_repository_commit",
+            "user_id",
+            "repository_id",
+            "commit_sha",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid_value)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    repository_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("repositories.id", ondelete="CASCADE"), nullable=False)
+    analysis_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    commit_sha: Mapped[str] = mapped_column(String(100), nullable=False)
+    embedding_model: Mapped[str] = mapped_column(String(255), nullable=False)
+    snapshot_hash: Mapped[str | None] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(20), default="queued", nullable=False)
+    files_total: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    files_processed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    chunks_total: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    chunks_indexed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    failures: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    error_message: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+
+class RagChunk(Base):
+    __tablename__ = "rag_chunks"
+    __table_args__ = (
+        UniqueConstraint("index_id", "chunk_key", name="uq_rag_chunk_index_key"),
+        Index("ix_rag_chunks_owner_version", "user_id", "repository_id", "commit_sha"),
+        Index("ix_rag_chunks_index_path", "index_id", "file_path"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid_value)
+    index_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("rag_indexes.id", ondelete="CASCADE"), nullable=False)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    repository_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("repositories.id", ondelete="CASCADE"), nullable=False)
+    commit_sha: Mapped[str] = mapped_column(String(100), nullable=False)
+    chunk_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    file_path: Mapped[str] = mapped_column(String(1024), nullable=False)
+    language: Mapped[str] = mapped_column(String(50), nullable=False)
+    symbol_name: Mapped[str | None] = mapped_column(String(500))
+    line_start: Mapped[int] = mapped_column(Integer, nullable=False)
+    line_end: Mapped[int] = mapped_column(Integer, nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    embedding: Mapped[list[float]] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
